@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceSignal } from '@party/shared';
 import { apiGet, ask, getSocket } from '@/lib/socket';
+import { candidateType, type PeerInfo, type PeerState } from '@/lib/ice-diagnosis';
 
 /**
  * Peer-to-peer voice chat over a full mesh.
@@ -34,13 +35,16 @@ async function fetchIceServers(): Promise<RTCIceServer[]> {
   }
 }
 
-export type PeerState = 'connecting' | 'connected' | 'failed';
+export type { PeerState, PeerInfo };
 
 export interface VoiceConnection {
   active: boolean;
   muted: boolean;
-  /** Connection state per remote player, for showing who is actually audible. */
-  peers: Record<string, PeerState>;
+  /**
+   * Per-peer connection state plus the ICE evidence behind it, so a failure can
+   * be attributed to the network or to this app rather than guessed at.
+   */
+  peers: Record<string, PeerInfo>;
   error: string | null;
   start: () => Promise<void>;
   stop: () => void;
@@ -50,7 +54,7 @@ export interface VoiceConnection {
 export function useVoice(youId: string | null): VoiceConnection {
   const [active, setActive] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [peers, setPeers] = useState<Record<string, PeerState>>({});
+  const [peers, setPeers] = useState<Record<string, PeerInfo>>({});
   const [error, setError] = useState<string | null>(null);
 
   const localStream = useRef<MediaStream | null>(null);
@@ -60,6 +64,34 @@ export function useVoice(youId: string | null): VoiceConnection {
   const pendingIce = useRef(new Map<string, RTCIceCandidateInit[]>());
   /** Fetched once per voice session; peers are created synchronously from it. */
   const ice = useRef<RTCIceServer[]>(FALLBACK_ICE);
+
+  const patchPeer = useCallback((peerId: string, patch: Partial<PeerInfo>) => {
+    setPeers((current) => {
+      const existing: PeerInfo = current[peerId] ?? {
+        state: 'connecting',
+        localTypes: [],
+        remoteTypes: [],
+      };
+      return { ...current, [peerId]: { ...existing, ...patch } };
+    });
+  }, []);
+
+  /** Records a candidate type once, keeping the list short and stable. */
+  const noteCandidate = useCallback(
+    (peerId: string, side: 'localTypes' | 'remoteTypes', type: string | undefined) => {
+      if (!type) return;
+      setPeers((current) => {
+        const existing: PeerInfo = current[peerId] ?? {
+          state: 'connecting',
+          localTypes: [],
+          remoteTypes: [],
+        };
+        if (existing[side].includes(type)) return current;
+        return { ...current, [peerId]: { ...existing, [side]: [...existing[side], type] } };
+      });
+    },
+    [],
+  );
 
   /**
    * Tears down one peer. Called on peer-left, on failure, and on stop.
@@ -104,7 +136,7 @@ export function useVoice(youId: string | null): VoiceConnection {
 
       const pc = new RTCPeerConnection({ iceServers: ice.current });
       connections.current.set(peerId, pc);
-      setPeers((current) => ({ ...current, [peerId]: 'connecting' }));
+      patchPeer(peerId, { state: 'connecting' });
 
       localStream.current?.getTracks().forEach((track) => {
         pc.addTrack(track, localStream.current!);
@@ -112,6 +144,7 @@ export function useVoice(youId: string | null): VoiceConnection {
 
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
+        noteCandidate(peerId, 'localTypes', event.candidate.type ?? undefined);
         void ask('voice:signal', {
           to: peerId,
           signal: { kind: 'ice', candidate: event.candidate.toJSON() },
@@ -133,15 +166,34 @@ export function useVoice(youId: string | null): VoiceConnection {
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState;
         if (state === 'failed' || state === 'closed') {
-          setPeers((current) => ({ ...current, [peerId]: 'failed' }));
+          patchPeer(peerId, { state: 'failed' });
         } else if (state === 'connected') {
-          setPeers((current) => ({ ...current, [peerId]: 'connected' }));
+          patchPeer(peerId, { state: 'connected' });
+          // Which pair actually carried the audio — the ground truth for
+          // whether a relay was needed.
+          void pc
+            .getStats()
+            .then((stats) => {
+              let pair: RTCIceCandidatePairStats | undefined;
+              stats.forEach((report) => {
+                if (report.type === 'candidate-pair' && (report as RTCIceCandidatePairStats).nominated) {
+                  pair = report as RTCIceCandidatePairStats;
+                }
+              });
+              if (!pair) return;
+              const local = stats.get(pair.localCandidateId ?? '') as { candidateType?: string } | undefined;
+              const remote = stats.get(pair.remoteCandidateId ?? '') as { candidateType?: string } | undefined;
+              patchPeer(peerId, {
+                selected: `${local?.candidateType ?? '?'} → ${remote?.candidateType ?? '?'}`,
+              });
+            })
+            .catch(() => {});
         }
       };
 
       return pc;
     },
-    [],
+    [patchPeer, noteCandidate],
   );
 
   /** Flushes candidates buffered while waiting for the remote description. */
@@ -247,11 +299,12 @@ export function useVoice(youId: string | null): VoiceConnection {
           await flushIce(from, pc);
         } else if (signal.kind === 'ice') {
           const candidate = signal.candidate as RTCIceCandidateInit;
+          noteCandidate(from, 'remoteTypes', candidateType(candidate.candidate));
           if (pc.remoteDescription) await pc.addIceCandidate(candidate).catch(() => {});
           else pendingIce.current.set(from, [...(pendingIce.current.get(from) ?? []), candidate]);
         }
       } catch {
-        setPeers((current) => ({ ...current, [from]: 'failed' }));
+        patchPeer(from, { state: 'failed' });
       }
     };
 
@@ -264,7 +317,7 @@ export function useVoice(youId: string | null): VoiceConnection {
       socket.off('voice:peer-left', onPeerLeft);
       socket.off('voice:signal');
     };
-  }, [active, youId, offerTo, createPeer, dropPeer, flushIce]);
+  }, [active, youId, offerTo, createPeer, dropPeer, flushIce, patchPeer, noteCandidate]);
 
   // Leaving the page must release the microphone, not just hide the UI.
   useEffect(() => {

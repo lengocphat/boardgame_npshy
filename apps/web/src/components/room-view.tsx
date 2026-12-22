@@ -87,7 +87,11 @@ export function RoomView({ roomId }: { roomId: string }) {
 
   return (
     <main className="w-full flex-1">
-      <VoiceBar voice={voice} peerCount={room.players.length} />
+      <VoiceBar
+        voice={voice}
+        peerCount={room.players.length}
+        nameOf={(id) => room.players.find((p) => p.playerId === id)?.nickname ?? 'Ai đó'}
+      />
 
       {!connected && (
         <p className="bg-amber-500/20 py-2 text-center text-sm text-amber-100">
