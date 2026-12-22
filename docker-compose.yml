@@ -62,8 +62,9 @@ services:
       args:
         # Baked in at build time: Next inlines NEXT_PUBLIC_* into the bundle,
         # so changing these needs a rebuild, not just a restart.
-        NEXT_PUBLIC_SERVER_URL: ${PUBLIC_URL}
-        NEXT_PUBLIC_SITE_URL: ${PUBLIC_URL}
+        # Empty: Nginx serves /socket.io and /api on the same hostname, so the
+        # browser connects to its own origin and invite links follow it.
+        NEXT_PUBLIC_SERVER_URL: ''
     restart: unless-stopped
     depends_on:
       - server

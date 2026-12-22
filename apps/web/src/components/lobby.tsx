@@ -25,7 +25,10 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
     discussionSeconds?: number;
     votingSeconds?: number;
   };
-  const inviteUrl = `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/join/${room.code}`;
+  // Built from the live origin inside the click handler, not from an env var:
+  // a tunnel hands out a different hostname on every run, and reading
+  // `location` during render would break prerendering.
+  const copyInvite = () => copy('link', `${window.location.origin}/join/${room.code}`);
 
   const minPlayers = game?.meta.minPlayers ?? 3;
   const enoughPlayers = room.players.length >= minPlayers;
@@ -62,7 +65,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
 
         <button
           type="button"
-          onClick={() => copy('link', inviteUrl)}
+          onClick={copyInvite}
           className="mx-auto mt-3 flex items-center gap-2 rounded-xl bg-white/5 px-4 py-2 text-sm text-white/70 transition hover:bg-white/10"
         >
           {copied === 'link' ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}

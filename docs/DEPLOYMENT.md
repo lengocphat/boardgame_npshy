@@ -38,9 +38,55 @@ The integration tests run against the database in `DATABASE_URL` and clean up
 after themselves. Point them at a throwaway database if you would rather they
 never touch your real one.
 
-## 2. Letting friends in, from this machine
+## 2. Online in ten minutes, no domain
 
-Cloudflare Tunnel publishes a hostname without opening a port on your router.
+A Cloudflare **quick tunnel** needs no account and no domain. It forwards one
+random `*.trycloudflare.com` hostname to one local port — so first put the whole
+app behind one port:
+
+```bash
+npm run dev          # web :3000, server :4000
+npm run proxy        # one entry point on :8080
+```
+
+`npm run proxy` routes `/socket.io`, `/api` and `/health` to the game server and
+everything else to Next. It is ~80 lines of `node:http` + `node:net`, so there is
+nothing to install — and unlike a Next.js rewrite it forwards the WebSocket
+upgrade, which is the whole reason it exists.
+
+Set `.env` for same-origin, then restart the web app:
+
+```bash
+NEXT_PUBLIC_SERVER_URL=        # empty: the browser dials its own hostname
+COOKIE_SECURE=true             # the tunnel is HTTPS
+```
+
+Then:
+
+```bash
+winget install Cloudflare.cloudflared
+cloudflared tunnel --url http://localhost:8080
+```
+
+cloudflared prints a URL like `https://tasty-pink-horse.trycloudflare.com`. Send
+that to your friends. Invite links follow whatever hostname the page is on, so
+nothing needs reconfiguring when the URL changes.
+
+What you give up versus a named tunnel:
+
+- **The URL changes every run.** Quick tunnels are ephemeral, so last night's
+  link is dead this morning.
+- **No TURN**, so players behind carrier-grade NAT may hear nothing. See the
+  voice section.
+- Cloudflare rate-limits quick tunnels and offers no uptime promise.
+
+Good enough for "play tonight". For anything regular, register a domain on
+Cloudflare and use the named tunnel below.
+
+## 3. Named tunnel, with a domain
+
+Cloudflare Tunnel publishes a stable hostname without opening a port on your
+router.
 
 ```bash
 winget install Cloudflare.cloudflared     # or brew/apt
@@ -58,9 +104,8 @@ Then update `.env`:
 ```bash
 CORS_ORIGINS=https://game.example.com
 COOKIE_SECURE=true
-NEXT_PUBLIC_SITE_URL=https://game.example.com
 # Empty: the tunnel serves /socket.io and /api on the same hostname, so the
-# browser should connect to its own origin.
+# browser connects to its own origin. Invite links follow the live hostname.
 NEXT_PUBLIC_SERVER_URL=
 ```
 
@@ -76,22 +121,19 @@ cloudflared tunnel run party-boardgame
 means the browser attaches it to the WebSocket handshake with no cross-site
 cookie handling. Splitting them across two hostnames breaks authentication.
 
-Nginx is optional here — cloudflared's own path routing replaces it. Use Nginx
-on a VPS, where it also terminates TLS for non-tunnel traffic and gives you one
-place for rate limits.
-
-**A quick tunnel (`cloudflared tunnel --url ...`, no account or domain) will not
-work.** It exposes a single port, and this app needs two routed by path. Use a
-named tunnel with a domain, or put Nginx in front.
+With a named tunnel, cloudflared's own path routing replaces both Nginx and
+`npm run proxy`. Use Nginx on a VPS, where it also terminates TLS for non-tunnel
+traffic and gives you one place for rate limits.
 
 **Do not try to proxy the game server with Next.js `rewrites()`.** HTTP routes
 forward fine, but a WebSocket upgrade through a Next rewrite never completes —
-the socket stays in CONNECTING with no error. Verified on Next 16.5.3.
+the socket stays in CONNECTING with no error. Verified on Next 16.5.3. Use
+`npm run proxy`, cloudflared path routing, or Nginx; all three handle Upgrade.
 
 `COOKIE_SECURE=true` is not cosmetic — without it the session cookie is sent in
 the clear and browsers may refuse it over HTTPS.
 
-## 3. VPS
+## 4. VPS
 
 ```bash
 git clone <repo> && cd party-boardgame
@@ -163,7 +205,6 @@ not a backup.
 | `ROOM_TTL_HOURS` | server | How long a room stays joinable. |
 | `SESSION_RATE_LIMIT` | server | Session creations per IP per minute (default 60). Keep generous: friends on one WiFi share an IP. |
 | `NEXT_PUBLIC_SERVER_URL` | web | Socket server origin. Inlined at build time. |
-| `NEXT_PUBLIC_SITE_URL` | web | Used to build invite links. Inlined at build time. |
 | `STUN_URLS` | server | Comma-separated STUN URLs for voice. Has a public default. |
 | `TURN_URLS` | server | Comma-separated TURN URLs. Empty disables the relay. |
 | `TURN_SECRET` | server | Shared secret matching coturn's `static-auth-secret`. |
@@ -172,6 +213,8 @@ not a backup.
 | `TURN_REALM` | compose | coturn realm. Defaults to `party-boardgame`. |
 | `POSTGRES_PASSWORD` | compose | Required on the VPS. |
 | `PUBLIC_URL` | compose | Your public hostname. |
+| `PROXY_PORT` | proxy | Port `npm run proxy` listens on (default 8080). |
+| `WEB_PORT` / `GAME_SERVER_PORT` | proxy | Upstreams the proxy forwards to (3000 / 4000). |
 
 Never commit `.env`. `.env.example` is the committed template and must only ever
 contain placeholders.

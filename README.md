@@ -27,8 +27,10 @@ Open <http://localhost:3000>. The web app runs on :3000, the game server on
 > This machine has PostgreSQL 12 on port **5432** and PostgreSQL 14 on **5433**.
 > The project targets 14, so `DATABASE_URL` must use `5433`.
 
-Two devices? See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for publishing a
-hostname with Cloudflare Tunnel, and for the VPS setup.
+Want friends to join from outside your network? A Cloudflare quick tunnel needs
+no domain and takes about ten minutes — see
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), which also covers named tunnels and
+the VPS setup.
 
 ## How it works
 
@@ -57,6 +59,8 @@ Schema: `apps/server/prisma/schema.prisma`.
 | `npm run db:migrate` | create/apply migrations |
 | `npm run db:seed` | load word pairs (idempotent) |
 | `npm run db:studio` | browse the database |
+| `npm run proxy` | serve web + server on one port (for tunnelling) |
+| `npm run bots -- CODE n` | add n socket clients to a room, to test solo |
 | `npm run typecheck` | all workspaces |
 | `npm run lint` | all workspaces |
 | `npm test` | 41 engine tests + 34 socket integration tests |

@@ -4,14 +4,29 @@
     {
       "name": "web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev:web"],
+      "runtimeArgs": [
+        "run",
+        "dev:web"
+      ],
       "port": 3000
     },
     {
       "name": "server",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev:server"],
+      "runtimeArgs": [
+        "run",
+        "dev:server"
+      ],
       "port": 4000
+    },
+    {
+      "name": "proxy",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "proxy"
+      ],
+      "port": 8080
     }
   ]
 }

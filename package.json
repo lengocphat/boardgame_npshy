@@ -17,7 +17,8 @@
     "db:migrate": "npm run db:migrate --workspace=@party/server",
     "db:seed": "npm run db:seed --workspace=@party/server",
     "db:studio": "npm run db:studio --workspace=@party/server",
-    "bots": "npm run bots --workspace=@party/server --"
+    "bots": "npm run bots --workspace=@party/server --",
+    "proxy": "npm run proxy --workspace=@party/server"
   },
   "engines": {
     "node": ">=20"

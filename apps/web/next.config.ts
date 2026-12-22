@@ -11,7 +11,6 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@party/shared'],
   env: {
     NEXT_PUBLIC_SERVER_URL: process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000",
-    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
   },
   // NOTE: do not try to proxy the game server with `rewrites()`. HTTP routes
   // forward fine, but a WebSocket upgrade through a Next rewrite never

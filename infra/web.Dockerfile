@@ -9,9 +9,7 @@ WORKDIR /app
 # are build args rather than runtime env. Changing the public URL means
 # rebuilding this image, not just restarting it.
 ARG NEXT_PUBLIC_SERVER_URL
-ARG NEXT_PUBLIC_SITE_URL
 ENV NEXT_PUBLIC_SERVER_URL=$NEXT_PUBLIC_SERVER_URL
-ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
 
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json ./packages/shared/
