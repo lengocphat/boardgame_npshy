@@ -48,3 +48,4 @@ next-env.d.ts
 
 # One-off logs from testing dev scripts
 devtest*.log
+t.log
