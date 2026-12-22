@@ -21,7 +21,10 @@ import { connect, type Socket } from 'node:net';
 // Deliberately does NOT read the app's .env: `PORT` there means the game
 // server's port, and treating it as this process's listen port made the proxy
 // forward to itself. Every port here has its own variable.
-const PORT = Number(process.env['PROXY_PORT'] ?? 8080);
+// PORT is honoured again now that this script no longer loads the app's .env:
+// it can only come from a real supervisor, and the guard below still catches a
+// value that would make the proxy forward to itself.
+const PORT = Number(process.env['PROXY_PORT'] ?? process.env['PORT'] ?? 8080);
 const WEB = { host: '127.0.0.1', port: Number(process.env['WEB_PORT'] ?? 3000) };
 const API = { host: '127.0.0.1', port: Number(process.env['GAME_SERVER_PORT'] ?? 4000) };
 

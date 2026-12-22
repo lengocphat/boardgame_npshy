@@ -64,7 +64,7 @@ Schema: `apps/server/prisma/schema.prisma`.
 | `npm run bots -- CODE n` | add n socket clients to a room, to test solo |
 | `npm run typecheck` | all workspaces |
 | `npm run lint` | all workspaces |
-| `npm test` | 41 engine tests + 34 socket integration tests |
+| `npm test` | 41 engine, 48 server, 6 web |
 
 `npm test` talks to the database in `DATABASE_URL` and cleans up after itself.
 

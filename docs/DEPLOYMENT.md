@@ -53,12 +53,18 @@ everything else to Next. It is ~80 lines of `node:http` + `node:net`, so there i
 nothing to install — and unlike a Next.js rewrite it forwards the WebSocket
 upgrade, which is the whole reason it exists.
 
-Set `.env` for same-origin, then restart the web app:
+Set `.env`, then restart the web app:
 
 ```bash
-NEXT_PUBLIC_SERVER_URL=        # empty: the browser dials its own hostname
 COOKIE_SECURE=true             # the tunnel is HTTPS
 ```
+
+`NEXT_PUBLIC_SERVER_URL` can stay pointed at `http://localhost:4000` for local
+development. The client ignores a loopback value once the page is served from
+anywhere else, falling back to same-origin — otherwise a tunnelled page would
+make an `http://` request from an `https://` page, which the browser blocks as
+a bare "Failed to fetch", and every other player would be pointed at their own
+machine.
 
 Then:
 

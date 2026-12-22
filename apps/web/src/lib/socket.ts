@@ -7,14 +7,48 @@ export type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 let socket: GameSocket | null = null;
 
+function isLoopback(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
 /**
- * Empty `NEXT_PUBLIC_SERVER_URL` means same-origin, which is correct in
- * production: cloudflared (or Nginx) routes `/socket.io` and `/api` on the
- * single public hostname. In development nothing routes those paths on :3000,
- * so it points straight at the game server.
+ * Where to reach the game server.
+ *
+ * Empty `NEXT_PUBLIC_SERVER_URL` means same-origin, which is correct whenever
+ * something routes `/socket.io` and `/api` on the page's own hostname — a
+ * tunnel, Nginx, or `npm run proxy`. Plain `npm run dev` has no such router, so
+ * it points straight at the game server instead.
+ *
+ * A loopback value is ignored once the page itself is served from somewhere
+ * else. Over a tunnel that would be an http:// request from an https:// page —
+ * mixed content, which the browser blocks as "Failed to fetch" — and for any
+ * other player it would point at *their* machine. Same-origin is the only thing
+ * that can work there, and this saves editing .env every time hosting changes.
  */
+export function resolveServerOrigin(
+  configured: string | undefined,
+  pageHostname: string | undefined,
+): string | undefined {
+  if (!configured) return undefined;
+  // No page hostname means server-side rendering; take the value as given.
+  if (!pageHostname) return configured;
+
+  try {
+    if (isLoopback(new URL(configured).hostname) && !isLoopback(pageHostname)) {
+      return undefined;
+    }
+  } catch {
+    // An unparseable value is worse than none: same-origin at least can work.
+    return undefined;
+  }
+  return configured;
+}
+
 export function serverOrigin(): string | undefined {
-  return process.env.NEXT_PUBLIC_SERVER_URL || undefined;
+  return resolveServerOrigin(
+    process.env.NEXT_PUBLIC_SERVER_URL || undefined,
+    typeof window === 'undefined' ? undefined : window.location.hostname,
+  );
 }
 
 /**
