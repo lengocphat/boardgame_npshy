@@ -28,7 +28,7 @@ export function VoiceBar({
   const entries = Object.entries(voice.peers);
   const connected = entries.filter(([, info]) => info.state === 'connected').length;
   // Says what to actually do about it, rather than guessing at TURN.
-  const summary = summarise(entries.map(([, info]) => info));
+  const summary = summarise(entries.map(([, info]) => info), voice.provider);
 
   return (
     <div className="sticky top-0 z-30 w-full border-b border-white/5 bg-ink-950/80 backdrop-blur-md">

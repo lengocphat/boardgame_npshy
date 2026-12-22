@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceSignal } from '@party/shared';
 import { apiGet, ask, getSocket } from '@/lib/socket';
-import { candidateType, type PeerInfo, type PeerState } from '@/lib/ice-diagnosis';
+import { candidateType, type PeerInfo, type PeerState, type TurnProvider } from '@/lib/ice-diagnosis';
 
 /**
  * Peer-to-peer voice chat over a full mesh.
@@ -26,12 +26,15 @@ const FALLBACK_ICE: RTCIceServer[] = [
   { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
 ];
 
-async function fetchIceServers(): Promise<RTCIceServer[]> {
+async function fetchIceServers(): Promise<{ servers: RTCIceServer[]; provider: TurnProvider }> {
   try {
-    const { iceServers } = await apiGet<{ iceServers: RTCIceServer[] }>('/api/ice');
-    return iceServers.length > 0 ? iceServers : FALLBACK_ICE;
+    const body = await apiGet<{ iceServers: RTCIceServer[]; provider?: TurnProvider }>('/api/ice');
+    return {
+      servers: body.iceServers.length > 0 ? body.iceServers : FALLBACK_ICE,
+      provider: body.provider ?? 'none',
+    };
   } catch {
-    return FALLBACK_ICE;
+    return { servers: FALLBACK_ICE, provider: 'none' };
   }
 }
 
@@ -45,6 +48,8 @@ export interface VoiceConnection {
    * be attributed to the network or to this app rather than guessed at.
    */
   peers: Record<string, PeerInfo>;
+  /** Which relay the server handed out, for the diagnostics banner. */
+  provider: TurnProvider;
   error: string | null;
   start: () => Promise<void>;
   stop: () => void;
@@ -55,6 +60,7 @@ export function useVoice(youId: string | null): VoiceConnection {
   const [active, setActive] = useState(false);
   const [muted, setMuted] = useState(false);
   const [peers, setPeers] = useState<Record<string, PeerInfo>>({});
+  const [provider, setProvider] = useState<TurnProvider>('none');
   const [error, setError] = useState<string | null>(null);
 
   const localStream = useRef<MediaStream | null>(null);
@@ -232,7 +238,8 @@ export function useVoice(youId: string | null): VoiceConnection {
         fetchIceServers(),
       ]);
       localStream.current = stream;
-      ice.current = servers;
+      ice.current = servers.servers;
+      setProvider(servers.provider);
 
       const { peers: existing } = await ask<{ peers: string[] }>('voice:join');
       setActive(true);
@@ -334,5 +341,5 @@ export function useVoice(youId: string | null): VoiceConnection {
     };
   }, []);
 
-  return { active, muted, peers, error, start, stop, toggleMute };
+  return { active, muted, peers, provider, error, start, stop, toggleMute };
 }

@@ -17,6 +17,9 @@ export function candidateType(candidate: string | undefined): string | undefined
 
 export type Verdict = 'connected' | 'signalling' | 'stun-blocked' | 'needs-turn' | 'pending';
 
+/** Which relay the server handed out, from GET /api/ice. */
+export type TurnProvider = 'cloudflare' | 'self-hosted' | 'none';
+
 /**
  * Turns what a peer connection gathered into a cause, instead of guessing.
  *
@@ -44,8 +47,15 @@ export const VERDICT_TEXT: Record<Verdict, string> = {
   'needs-turn': 'có địa chỉ công khai nhưng không bắt tay được — cần TURN',
 };
 
-/** The one line to act on, given every peer's verdict. */
-export function summarise(infos: PeerInfo[]): string | null {
+/**
+ * The one line to act on.
+ *
+ * Whether a relay was even configured changes the advice completely: without
+ * one the host has something to switch on, with one the relay itself is
+ * failing and the server log is the next place to look. "Cần TURN" alone left
+ * both cases looking identical.
+ */
+export function summarise(infos: PeerInfo[], provider: TurnProvider = 'none'): string | null {
   const verdicts = infos.map(verdictFor);
   if (verdicts.length === 0 || verdicts.every((v) => v === 'connected' || v === 'pending')) {
     return null;
@@ -53,8 +63,12 @@ export function summarise(infos: PeerInfo[]): string | null {
   if (verdicts.some((v) => v === 'signalling')) {
     return 'Tín hiệu không tới được máy kia. Đây là lỗi ứng dụng — TURN sẽ không giúp gì.';
   }
-  if (verdicts.some((v) => v === 'stun-blocked')) {
-    return 'Mạng chặn STUN nên không lấy được địa chỉ công khai. Cần TURN.';
-  }
-  return 'Hai máy có địa chỉ công khai nhưng không nối thẳng được (NAT đối xứng). Cần TURN.';
+
+  const cause = verdicts.some((v) => v === 'stun-blocked')
+    ? 'Mạng chặn STUN nên không lấy được địa chỉ công khai.'
+    : 'Hai máy có địa chỉ công khai nhưng không nối thẳng được (NAT đối xứng).';
+
+  return provider === 'none'
+    ? `${cause} Cần TURN — chủ phòng chưa bật, xem docs/DEPLOYMENT.md.`
+    : `${cause} TURN đã bật (${provider}) nhưng không dùng được — xem log server.`;
 }

@@ -73,4 +73,17 @@ describe('summarise', () => {
       /NAT đối xứng/,
     );
   });
+
+  it('tells the host to switch TURN on when none is configured', () => {
+    const text = summarise([peer({ localTypes: ['srflx'], remoteTypes: ['srflx'] })], 'none');
+    expect(text).toMatch(/chủ phòng chưa bật/i);
+  });
+
+  it('points at the server log when a relay is configured but still failing', () => {
+    // A different problem with a different fix, which "Cần TURN" alone hid.
+    const text = summarise([peer({ localTypes: ['srflx'], remoteTypes: ['srflx'] })], 'cloudflare');
+    expect(text).toMatch(/TURN đã bật \(cloudflare\)/i);
+    expect(text).toMatch(/log server/i);
+    expect(text).not.toMatch(/chưa bật/i);
+  });
 });
