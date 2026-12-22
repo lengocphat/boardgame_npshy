@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_SERVER_URL: process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000",
     NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
   },
+  // NOTE: do not try to proxy the game server with `rewrites()`. HTTP routes
+  // forward fine, but a WebSocket upgrade through a Next rewrite never
+  // completes — the socket sits in CONNECTING with no error. Path routing to
+  // :4000 belongs to cloudflared or Nginx, which handle Upgrade properly.
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

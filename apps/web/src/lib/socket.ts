@@ -8,6 +8,16 @@ export type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 let socket: GameSocket | null = null;
 
 /**
+ * Empty `NEXT_PUBLIC_SERVER_URL` means same-origin, which is correct in
+ * production: cloudflared (or Nginx) routes `/socket.io` and `/api` on the
+ * single public hostname. In development nothing routes those paths on :3000,
+ * so it points straight at the game server.
+ */
+function serverOrigin(): string | undefined {
+  return process.env.NEXT_PUBLIC_SERVER_URL || undefined;
+}
+
+/**
  * One socket for the whole tab.
  *
  * `withCredentials` is what makes this work: the session cookie is httpOnly, so
@@ -17,10 +27,9 @@ let socket: GameSocket | null = null;
 export function getSocket(): GameSocket {
   if (socket) return socket;
 
-  const url = process.env.NEXT_PUBLIC_SERVER_URL;
-  if (!url) throw new Error('NEXT_PUBLIC_SERVER_URL is not set. See .env.example.');
+  const url = serverOrigin();
 
-  socket = io(url, {
+  socket = io(url ?? '/', {
     withCredentials: true,
     transports: ['websocket'],
     // Must NOT auto-connect: the server rejects a handshake without a session
@@ -55,8 +64,7 @@ export function ask<T = void>(
 }
 
 export async function createSession(nickname: string, avatar: string): Promise<void> {
-  const url = process.env.NEXT_PUBLIC_SERVER_URL;
-  const response = await fetch(`${url}/api/session`, {
+  const response = await fetch(`${serverOrigin() ?? ''}/api/session`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // Required for the server to set the httpOnly session cookie cross-origin.

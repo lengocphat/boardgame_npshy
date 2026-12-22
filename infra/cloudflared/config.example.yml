@@ -12,32 +12,46 @@
 tunnel: REPLACE_WITH_TUNNEL_ID
 credentials-file: C:\Users\YOU\.cloudflared\REPLACE_WITH_TUNNEL_ID.json
 
+# One hostname, two upstreams, routed by path. cloudflared handles the
+# WebSocket Upgrade itself, so no reverse proxy is needed in front of it.
+#
+# One hostname is a requirement, not a preference: the session cookie is
+# httpOnly + SameSite=Lax, so the browser only attaches it to the Socket.IO
+# handshake when the socket shares an origin with the page.
+#
+# Order matters — the first matching rule wins, so the catch-all goes last.
 ingress:
-  # Single hostname, single upstream: Nginx does the path routing so the
-  # browser only ever sees one origin and the session cookie travels with the
-  # WebSocket handshake.
   - hostname: game.example.com
-    service: http://localhost:8080
+    path: ^/(socket\.io|api|health)(/.*)?$
+    service: http://localhost:4000
     originRequest:
-      # The game holds idle WebSockets between player actions; the default
-      # timeouts would close them mid-discussion.
+      # Sockets sit idle between player actions; the defaults would close them
+      # mid-discussion.
       connectTimeout: 30s
       tcpKeepAlive: 30s
-      noHappyEyeballs: false
+
+  - hostname: game.example.com
+    service: http://localhost:3000
 
   - service: http_status:404
 
 # ---------------------------------------------------------------------------
-# Running WITHOUT Nginx
+# With Nginx instead
 #
-# cloudflared can path-route on its own, which is enough for local play and one
-# less process to run. Nginx earns its place on a VPS, where it also terminates
-# TLS for non-tunnel traffic and serves as a single place for rate limits.
+# If you would rather have one upstream here and let Nginx do the path routing
+# (infra/nginx.conf), replace the ingress above with:
 #
 # ingress:
 #   - hostname: game.example.com
-#     path: ^/(socket\.io|api|health)/?
-#     service: http://localhost:4000
-#   - hostname: game.example.com
-#     service: http://localhost:3000
+#     service: http://localhost:8080
 #   - service: http_status:404
+#
+# Nginx earns its place on a VPS, where it also terminates TLS for non-tunnel
+# traffic and gives you one place for rate limits. For a tunnel from a laptop
+# it is an extra process doing what cloudflared already does.
+#
+# ---------------------------------------------------------------------------
+# Do NOT try to proxy the game server with Next.js `rewrites()` instead.
+# HTTP routes forward correctly, but a WebSocket upgrade through a Next rewrite
+# never completes — the socket stays in CONNECTING with no error at all.
+# Verified on Next 16.5.3.

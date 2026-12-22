@@ -50,13 +50,18 @@ cloudflared tunnel route dns party-boardgame game.example.com
 ```
 
 Copy `infra/cloudflared/config.example.yml` to `~/.cloudflared/config.yml` and
-fill in your tunnel id. Then update `.env`:
+fill in your tunnel id. It routes by path, so **no Nginx is needed** —
+cloudflared handles the WebSocket upgrade itself.
+
+Then update `.env`:
 
 ```bash
 CORS_ORIGINS=https://game.example.com
 COOKIE_SECURE=true
-NEXT_PUBLIC_SERVER_URL=https://game.example.com
 NEXT_PUBLIC_SITE_URL=https://game.example.com
+# Empty: the tunnel serves /socket.io and /api on the same hostname, so the
+# browser should connect to its own origin.
+NEXT_PUBLIC_SERVER_URL=
 ```
 
 Restart both apps — `NEXT_PUBLIC_*` values are compiled into the browser bundle,
@@ -71,9 +76,17 @@ cloudflared tunnel run party-boardgame
 means the browser attaches it to the WebSocket handshake with no cross-site
 cookie handling. Splitting them across two hostnames breaks authentication.
 
-Nginx is optional here: the commented block at the bottom of the cloudflared
-config does the same path routing with one less process. Use Nginx on a VPS,
-where it also terminates TLS for non-tunnel traffic.
+Nginx is optional here — cloudflared's own path routing replaces it. Use Nginx
+on a VPS, where it also terminates TLS for non-tunnel traffic and gives you one
+place for rate limits.
+
+**A quick tunnel (`cloudflared tunnel --url ...`, no account or domain) will not
+work.** It exposes a single port, and this app needs two routed by path. Use a
+named tunnel with a domain, or put Nginx in front.
+
+**Do not try to proxy the game server with Next.js `rewrites()`.** HTTP routes
+forward fine, but a WebSocket upgrade through a Next rewrite never completes —
+the socket stays in CONNECTING with no error. Verified on Next 16.5.3.
 
 `COOKIE_SECURE=true` is not cosmetic — without it the session cookie is sent in
 the clear and browsers may refuse it over HTTPS.
