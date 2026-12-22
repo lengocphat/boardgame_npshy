@@ -246,7 +246,9 @@ not a backup.
 | `SESSION_RATE_LIMIT` | server | Session creations per IP per minute (default 60). Keep generous: friends on one WiFi share an IP. |
 | `NEXT_PUBLIC_SERVER_URL` | web | Socket server origin. Inlined at build time. |
 | `STUN_URLS` | server | Comma-separated STUN URLs for voice. Has a public default. |
-| `TURN_URLS` | server | Comma-separated TURN URLs. Empty disables the relay. |
+| `CLOUDFLARE_TURN_KEY_ID` | server | Cloudflare TURN key id. Takes priority when set. |
+| `CLOUDFLARE_TURN_API_TOKEN` | server | Cloudflare API token. Server-side only. |
+| `TURN_URLS` | server | Self-hosted coturn URLs. Used only without Cloudflare. |
 | `TURN_SECRET` | server | Shared secret matching coturn's `static-auth-secret`. |
 | `TURN_TTL_SECONDS` | server | Lifetime of a minted TURN credential (default 3600). |
 | `TURN_PUBLIC_IP` | compose | Public IP of the coturn host. Required with the `turn` profile. |
@@ -284,9 +286,34 @@ be the answer for larger rooms.
 ### TURN
 
 Clients fetch `GET /api/ice` for their ICE servers. It requires a session and
-returns credentials that expire, derived from a shared secret the browser never
-sees — so nothing long-lived is handed out and a captured credential dies on its
-own. Credentials are never compiled into the bundle.
+returns credentials that expire, so nothing long-lived is handed out and a
+captured credential dies on its own. Credentials are never compiled into the
+bundle.
+
+Two providers, picked in this order:
+
+**Cloudflare Realtime TURN (recommended).** Create a TURN key at
+**dash.cloudflare.com → Realtime → TURN**, then set:
+
+```bash
+CLOUDFLARE_TURN_KEY_ID=<Turn Token ID>
+CLOUDFLARE_TURN_API_TOKEN=<API token>
+```
+
+The server calls Cloudflare per request to mint credentials; the API token
+never leaves the server. Free up to 1,000 GB/month — roughly 3,500 hours of
+five-player voice, so a group of friends will not reach it.
+
+Cloudflare's relay offers `turn:...:443?transport=udp` and
+`turns:...:443?transport=tcp`, which get through firewalls that block the usual
+3478. **It needs no VPS and works behind the tunnel**, because the browser
+connects out to Cloudflare rather than anything connecting in to you.
+
+If the Cloudflare call fails the server logs it and falls back to STUN, so
+voice degrades rather than breaking. Check the server log before blaming the
+network.
+
+**Self-hosted coturn.** Used only when the Cloudflare values are empty.
 
 > **TURN cannot run behind Cloudflare Tunnel.** The tunnel carries HTTP(S) only;
 > TURN needs its own public UDP and TCP ports. Running the app from home via the

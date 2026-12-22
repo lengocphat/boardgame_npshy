@@ -18,8 +18,8 @@ describe('ICE server generation', () => {
     expect(turnConfigured()).toBe(true);
   });
 
-  it('returns STUN first, then TURN with a credential', () => {
-    const servers = iceServersFor('player-1');
+  it('returns STUN first, then TURN with a credential', async () => {
+    const servers = await iceServersFor('player-1');
     expect(servers).toHaveLength(2);
     expect(servers[0]).toEqual({ urls: ['stun:stun.example.com:3478'] });
     expect(servers[1].urls).toEqual([
@@ -28,8 +28,8 @@ describe('ICE server generation', () => {
     ]);
   });
 
-  it('builds a credential coturn can verify with the shared secret', () => {
-    const [, turn] = iceServersFor('player-1');
+  it('builds a credential coturn can verify with the shared secret', async () => {
+    const [, turn] = await iceServersFor('player-1');
     const username = turn.username!;
 
     // coturn splits the username on the first colon, checks the timestamp is in
@@ -43,14 +43,14 @@ describe('ICE server generation', () => {
     expect(turn.credential).toBe(recomputed);
   });
 
-  it('gives each player a distinct credential', () => {
-    const [, a] = iceServersFor('player-a');
-    const [, b] = iceServersFor('player-b');
+  it('gives each player a distinct credential', async () => {
+    const [, a] = await iceServersFor('player-a');
+    const [, b] = await iceServersFor('player-b');
     expect(a.username).not.toBe(b.username);
     expect(a.credential).not.toBe(b.credential);
   });
 
-  it('never returns the shared secret itself', () => {
-    expect(JSON.stringify(iceServersFor('player-1'))).not.toContain('test-secret');
+  it('never returns the shared secret itself', async () => {
+    expect(JSON.stringify(await iceServersFor('player-1'))).not.toContain('test-secret');
   });
 });

@@ -54,6 +54,15 @@ const schema = z.object({
    */
   TURN_SECRET: z.string().default(''),
   TURN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+
+  /**
+   * Cloudflare Realtime TURN. Takes priority over a self-hosted relay when set.
+   *
+   * The API token is used server-side to mint short-lived credentials and is
+   * never sent to a browser — only the minted username and password are.
+   */
+  CLOUDFLARE_TURN_KEY_ID: z.string().default(''),
+  CLOUDFLARE_TURN_API_TOKEN: z.string().default(''),
 });
 
 export type Config = z.infer<typeof schema>;

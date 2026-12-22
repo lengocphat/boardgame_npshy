@@ -12,7 +12,7 @@ import {
   tokenFromCookieHeader,
 } from './auth';
 import { pingDatabase } from './db';
-import { iceServersFor, turnConfigured } from './ice';
+import { iceServersFor, turnProvider } from './ice';
 
 const sessionSchema = z.object({ nickname: nicknameSchema, avatar: avatarSchema });
 
@@ -101,7 +101,13 @@ export function createHttpApp() {
       return;
     }
     response.setHeader('Cache-Control', 'no-store');
-    response.json({ iceServers: iceServersFor(player.playerId), turn: turnConfigured() });
+    const provider = turnProvider();
+    response.json({
+      iceServers: await iceServersFor(player.playerId),
+      turn: provider !== 'none',
+      // Named so a failing player can be told which relay was even in play.
+      provider,
+    });
   });
 
   /**
