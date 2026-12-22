@@ -2,7 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import { serialize as serializeCookie } from 'cookie';
 import { avatarSchema, nicknameSchema } from '@party/shared';
 import { z } from 'zod';
-import { config } from './config';
+import { config, isAllowedOrigin } from './config';
 import { toClientMessage } from './errors';
 import {
   SESSION_COOKIE,
@@ -55,7 +55,7 @@ function rateLimit(limit: number, windowMs: number) {
 /** Allows the web app's origin to send the session cookie in development. */
 function cors(request: Request, response: Response, next: NextFunction): void {
   const origin = request.headers.origin;
-  if (origin && config.CORS_ORIGINS.includes(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Access-Control-Allow-Credentials', 'true');
     response.setHeader('Access-Control-Allow-Headers', 'Content-Type');

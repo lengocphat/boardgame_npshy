@@ -58,6 +58,27 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
+/**
+ * Whether an Origin header may talk to this server.
+ *
+ * In development any localhost port is accepted, because Next silently falls
+ * back to :3001 when :3000 is taken — and a strict list turns that into an
+ * opaque "Failed to fetch" in the browser. Production honours CORS_ORIGINS
+ * exactly.
+ */
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  if (config.CORS_ORIGINS.includes(origin)) return true;
+  if (config.NODE_ENV === 'production') return false;
+
+  try {
+    const { hostname } = new URL(origin);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 function load(): Config {
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {

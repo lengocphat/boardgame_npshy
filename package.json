@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev": "concurrently --kill-others-on-fail -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
     "dev:web": "npm run dev --workspace=@party/web",
     "dev:server": "npm run dev --workspace=@party/server",
     "build": "npm run build --workspaces --if-present",
@@ -19,10 +19,10 @@
     "db:studio": "npm run db:studio --workspace=@party/server",
     "bots": "npm run bots --workspace=@party/server --",
     "proxy": "npm run proxy --workspace=@party/server",
-    "dev:online": "concurrently -n server,web,proxy -c cyan,magenta,yellow \"npm:dev:server\" \"npm:dev:web\" \"npm:proxy\"",
+    "dev:online": "concurrently --kill-others-on-fail -n server,web,proxy -c cyan,magenta,yellow \"npm:dev:server\" \"npm:dev:web\" \"npm:proxy\"",
     "start:server": "npm run start --workspace=@party/server",
     "start:web": "npm run start --workspace=@party/web",
-    "start:online": "concurrently -n server,web,proxy -c cyan,magenta,yellow \"npm:start:server\" \"npm:start:web\" \"npm:proxy\""
+    "start:online": "concurrently --kill-others-on-fail -n server,web,proxy -c cyan,magenta,yellow \"npm:start:server\" \"npm:start:web\" \"npm:proxy\""
   },
   "engines": {
     "node": ">=20"

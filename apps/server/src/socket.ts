@@ -19,7 +19,7 @@ import {
   type ServerToClientEvents,
   type SessionView,
 } from '@party/shared';
-import { config } from './config';
+import { config, isAllowedOrigin } from './config';
 import { AppError, toClientMessage } from './errors';
 import { playerFromToken, tokenFromCookieHeader } from './auth';
 import {
@@ -68,7 +68,10 @@ export function attachSocketServer(httpServer: HttpServer): Server {
     {
       // Behind the tunnel both apps share one hostname, so this is only doing
       // work in local development where ports differ.
-      cors: { origin: config.CORS_ORIGINS, credentials: true },
+      cors: {
+        origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
+        credentials: true,
+      },
       // Socket.IO's own heartbeat; separate from room presence.
       pingInterval: 20_000,
       pingTimeout: 20_000,

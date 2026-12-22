@@ -329,6 +329,36 @@ If you would rather not run coturn, any provider speaking the TURN REST API
 theirs. Cloudflare's own TURN service uses a different credential API and would
 need a small change to `src/ice.ts`.
 
+## When something will not start
+
+**`EADDRINUSE` on 3000, 4000 or 8080.** A previous run is still alive. The dev
+scripts use `--kill-others-on-fail`, so one clash now stops the whole set rather
+than leaving a half-running stack — which used to show up in the browser as an
+unexplained "Failed to fetch". Find and stop the stragglers:
+
+```powershell
+# Windows
+foreach ($p in 3000,4000,8080) {
+  Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue |
+    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+}
+```
+
+```bash
+# macOS / Linux
+lsof -ti :3000,:4000,:8080 | xargs -r kill
+```
+
+**"Failed to fetch" when creating a room.** The browser could not reach the game
+server. Usually the server is not running, or the page is on a port the server
+does not allow. In development any localhost port is accepted, so this normally
+means the server itself is down — check `curl http://localhost:4000/health`.
+
+**A hydration warning mentioning `cz-shortcut-listen` or similar.** That
+attribute comes from a browser extension (ColorZilla, a password manager,
+Grammarly) editing `<body>` before React hydrates. It is not an application bug;
+`<body>` carries `suppressHydrationWarning` for exactly this.
+
 ## Operational notes
 
 - `GET /health` returns 503 until PostgreSQL answers, so a proxy can hold

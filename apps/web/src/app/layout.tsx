@@ -21,7 +21,18 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html lang="vi" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="aurora relative flex min-h-full flex-col overflow-x-hidden">{children}</body>
+      {/*
+        Browser extensions (ColorZilla, password managers, Grammarly) add
+        attributes to <body> before React hydrates, which React reports as a
+        mismatch. This suppresses only this element's own attributes, not its
+        children, so a real mismatch inside the app still surfaces.
+      */}
+      <body
+        suppressHydrationWarning
+        className="aurora relative flex min-h-full flex-col overflow-x-hidden"
+      >
+        {children}
+      </body>
     </html>
   );
 }
