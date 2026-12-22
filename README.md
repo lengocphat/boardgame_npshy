@@ -59,16 +59,20 @@ Schema: `apps/server/prisma/schema.prisma`.
 | `npm run db:studio` | browse the database |
 | `npm run typecheck` | all workspaces |
 | `npm run lint` | all workspaces |
-| `npm test` | 40 engine tests + 28 socket integration tests |
+| `npm test` | 41 engine tests + 34 socket integration tests |
 
 `npm test` talks to the database in `DATABASE_URL` and cleans up after itself.
 
 ## Status
 
 Working and verified end to end: room creation, joining by code or invite link,
-live roster and presence, host settings and kick, host migration, game start,
-private role delivery, clues, voting, elimination, Golden Guess, win conditions,
-scoring, results, and statistics.
+live roster and presence, host settings (roles and phase timers) and kick, host
+migration, game start, private role delivery, clues, voting, elimination,
+Golden Guess, win conditions, scoring, results, and statistics.
+
+Voice chat is peer-to-peer over WebRTC — audio never touches the server. It is
+opt-in per player and needs HTTPS; see the voice section of
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the TURN caveat.
 
 Not built: sound effects, moderator mode, Pass & Play, leaderboard UI, and
 individual scoring mode. See the end of [CLAUDE.md](CLAUDE.md).

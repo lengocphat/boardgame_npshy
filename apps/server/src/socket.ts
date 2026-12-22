@@ -11,6 +11,8 @@ import {
   readySchema,
   roomChannel,
   settingsSchema,
+  voiceChannel,
+  voiceSignalSchema,
   voteSchema,
   type Ack,
   type ClientToServerEvents,
@@ -47,6 +49,15 @@ interface SocketData {
 }
 
 type GameSocket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
+
+/**
+ * Payload schema for events that carry no data.
+ *
+ * Accepts null and undefined as well as an object: Socket.IO serialises a
+ * missing argument to null, so a strict object schema rejects a caller that
+ * simply had nothing to send.
+ */
+const NO_PAYLOAD = z.object({}).loose().nullish();
 
 /** Heartbeats arrive on a timer; only refresh the row this often. */
 const PRESENCE_REFRESH_MS = 15_000;
@@ -140,7 +151,7 @@ function registerRoomHandlers(io: Server, socket: GameSocket): void {
     await heartbeat(player.playerId, roomId);
   };
 
-  const whoami = handler(z.object({}).loose(), 'session:whoami', async () => player);
+  const whoami = handler(NO_PAYLOAD, 'session:whoami', async () => player);
   socket.on('session:whoami', (payload, ack) => void whoami(payload, ack, socket));
 
   const create = handler(createRoomSchema, 'room:create', async ({ gameId }) => {
@@ -192,7 +203,7 @@ function registerRoomHandlers(io: Server, socket: GameSocket): void {
   });
   socket.on('room:settings', (payload, ack) => void settings(payload, ack, socket));
 
-  const leave = handler(z.object({}).loose(), 'room:leave', async () => {
+  const leave = handler(NO_PAYLOAD, 'room:leave', async () => {
     const roomId = await currentRoom(socket);
     await leaveRoom(player.playerId, roomId);
     await socket.leave(roomChannel(roomId));
@@ -201,6 +212,7 @@ function registerRoomHandlers(io: Server, socket: GameSocket): void {
   socket.on('room:leave', (payload, ack) => void leave(payload, ack, socket));
 
   registerGameHandlers(io, socket);
+  registerVoiceHandlers(io, socket);
 
   socket.onAny(() => {
     const roomId = subscribedRoom(socket);
@@ -216,9 +228,8 @@ async function deliverSecret(io: Server, sessionId: string, playerId: string): P
 
 function registerGameHandlers(io: Server, socket: GameSocket): void {
   const { player } = socket.data;
-  const empty = z.object({}).loose();
 
-  const start = handler(empty, 'game:start', async () => {
+  const start = handler(NO_PAYLOAD, 'game:start', async () => {
     const roomId = await currentRoom(socket);
     const { sessionId, secrets } = await startGame(player.playerId, roomId);
 
@@ -232,7 +243,7 @@ function registerGameHandlers(io: Server, socket: GameSocket): void {
   });
   socket.on('game:start', (payload, ack) => void start(payload, ack, socket));
 
-  const resend = handler(empty, 'game:resend-secret', async () => {
+  const resend = handler(NO_PAYLOAD, 'game:resend-secret', async () => {
     const roomId = await currentRoom(socket);
     await requireMembership(roomId, player.playerId);
     const sessionId = await latestSessionId(roomId);
@@ -241,7 +252,7 @@ function registerGameHandlers(io: Server, socket: GameSocket): void {
   });
   socket.on('game:resend-secret', (payload, ack) => void resend(payload, ack, socket));
 
-  const confirm = handler(empty, 'game:reveal-confirm', async () => {
+  const confirm = handler(NO_PAYLOAD, 'game:reveal-confirm', async () => {
     const roomId = await currentRoom(socket);
     await applyAction(player.playerId, roomId, () => ({
       type: 'CONFIRM_REVEAL',
@@ -287,19 +298,79 @@ function registerGameHandlers(io: Server, socket: GameSocket): void {
   socket.on('game:guess', (payload, ack) => void guess(payload, ack, socket));
 
   // Host may also end discussion early; otherwise this is a timer report.
-  const advance = handler(empty, 'game:advance', async () => {
+  const advance = handler(NO_PAYLOAD, 'game:advance', async () => {
     const roomId = await currentRoom(socket);
     const next = await advanceOnDeadline(roomId);
     if (next) await publish(io, roomId);
   });
   socket.on('game:advance', (payload, ack) => void advance(payload, ack, socket));
 
-  const next = handler(empty, 'game:next', async () => {
+  const next = handler(NO_PAYLOAD, 'game:next', async () => {
     const roomId = await currentRoom(socket);
     await hostAdvance(player.playerId, roomId);
     await publish(io, roomId);
   });
   socket.on('game:next', (payload, ack) => void next(payload, ack, socket));
+}
+
+/**
+ * Voice signalling relay.
+ *
+ * The server never sees or forwards audio — peers connect directly over
+ * WebRTC. All it does is pass offers, answers and ICE candidates between two
+ * players who are both in the same room, and track who is currently in voice.
+ */
+function registerVoiceHandlers(io: Server, socket: GameSocket): void {
+  const { player } = socket.data;
+
+  /** Player ids currently in voice for a room, excluding this socket. */
+  async function peersIn(roomId: string): Promise<string[]> {
+    const sockets = await io.in(voiceChannel(roomId)).fetchSockets();
+    return sockets
+      .map((s) => (s.data as SocketData).player?.playerId)
+      .filter((id): id is string => Boolean(id) && id !== player.playerId);
+  }
+
+  const join = handler(NO_PAYLOAD, 'voice:join', async () => {
+    const roomId = await currentRoom(socket);
+    await requireMembership(roomId, player.playerId);
+
+    const peers = await peersIn(roomId);
+    await socket.join(voiceChannel(roomId));
+    socket.to(voiceChannel(roomId)).emit('voice:peer-joined', { playerId: player.playerId });
+    return { peers };
+  });
+  socket.on('voice:join', (payload, ack) => void join(payload, ack, socket));
+
+  const leave = handler(NO_PAYLOAD, 'voice:leave', async () => {
+    const roomId = subscribedRoom(socket);
+    if (!roomId) return;
+    await socket.leave(voiceChannel(roomId));
+    io.to(voiceChannel(roomId)).emit('voice:peer-left', { playerId: player.playerId });
+  });
+  socket.on('voice:leave', (payload, ack) => void leave(payload, ack, socket));
+
+  const signal = handler(voiceSignalSchema, 'voice:signal', async ({ to, signal: data }) => {
+    const roomId = await currentRoom(socket);
+    // Both ends must hold a seat in this room, so a signal cannot be aimed at
+    // an arbitrary player elsewhere on the platform.
+    await requireMembership(roomId, player.playerId);
+    await requireMembership(roomId, to);
+
+    io.to(playerChannel(to)).emit('voice:signal', {
+      from: player.playerId,
+      signal: data as never,
+    });
+  });
+  socket.on('voice:signal', (payload, ack) => void signal(payload, ack, socket));
+
+  // A closed tab must not leave a ghost in the peer list.
+  socket.on('disconnect', () => {
+    const roomId = subscribedRoom(socket);
+    if (roomId) {
+      io.to(voiceChannel(roomId)).emit('voice:peer-left', { playerId: player.playerId });
+    }
+  });
 }
 
 /** The room channel this socket is currently subscribed to, if any. */

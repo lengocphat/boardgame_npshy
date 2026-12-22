@@ -96,6 +96,21 @@ export function Play({ room, state, youId, onSend }: PlayProps) {
       {state.phase === 'GOLDEN_GUESS' && (
         <GoldenGuess room={room} state={state} youId={youId} onSend={onSend} />
       )}
+
+      {/*
+        Escape hatch for a phase waiting on someone who will not answer — a
+        player who closed their tab, or a disconnect. Without it, a ballot with
+        the timer turned off never closes.
+      */}
+      {isHost && (state.phase === 'DESCRIPTION' || state.phase === 'VOTING') && (
+        <button
+          type="button"
+          onClick={() => onSend('game:next')}
+          className="rounded-2xl bg-white/5 py-3 text-sm font-semibold text-white/55 transition hover:bg-white/10 hover:text-white/80"
+        >
+          {state.phase === 'VOTING' ? 'Chốt phiếu ngay' : 'Bỏ qua lượt này'}
+        </button>
+      )}
     </div>
   );
 }

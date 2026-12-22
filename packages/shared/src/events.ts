@@ -109,7 +109,33 @@ export interface SecretView {
   word: string | null;
 }
 
+// --------------------------------------------------------------- voice chat
+
+/**
+ * WebRTC signalling payload. Opaque to the server, which only relays it to one
+ * named peer — audio never passes through the backend.
+ *
+ * The SDP is not validated server-side on purpose: it is meaningful only to the
+ * two browsers, and the receiving `RTCPeerConnection` rejects anything
+ * malformed. What the server does enforce is *who* may be sent one.
+ */
+export const voiceSignalSchema = z.object({
+  to: uuidSchema,
+  signal: z.looseObject({ kind: z.enum(['offer', 'answer', 'ice']) }),
+});
+
+export type VoiceSignalPayload = z.infer<typeof voiceSignalSchema>;
+
+export type VoiceSignal =
+  | { kind: 'offer'; sdp: string }
+  | { kind: 'answer'; sdp: string }
+  | { kind: 'ice'; candidate: unknown };
+
 export interface ClientToServerEvents {
+  /** Opt in to voice. Returns the peers already connected, to dial. */
+  'voice:join': (payload: Record<string, never>, ack: Ack<{ peers: string[] }>) => void;
+  'voice:leave': (payload: Record<string, never>, ack: Ack) => void;
+  'voice:signal': (payload: VoiceSignalPayload, ack: Ack) => void;
   /**
    * Who the server authenticated this socket as.
    *
@@ -149,6 +175,14 @@ export interface ServerToClientEvents {
   'room:closed': (payload: { reason: string }) => void;
   /** You were removed; the client should navigate away. */
   'room:kicked': () => void;
+  'voice:peer-joined': (payload: { playerId: string }) => void;
+  'voice:peer-left': (payload: { playerId: string }) => void;
+  'voice:signal': (payload: { from: string; signal: VoiceSignal }) => void;
+}
+
+/** Socket.IO room holding everyone currently in voice for a game room. */
+export function voiceChannel(roomId: string): string {
+  return `voice:${roomId}`;
 }
 
 /** Private socket room a player's own secrets are delivered to. */

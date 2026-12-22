@@ -320,6 +320,40 @@ describe('voting', () => {
     expect(actions).toBeGreaterThan(0);
   });
 
+  it('lets the host force a ballot closed with only the votes cast', async () => {
+    // Timers off: the ballot can never close on its own, so without a host
+    // override one silent player would stall the round forever.
+    const { host, all, roomId } = await startTable(5, {
+      undercovers: 1,
+      mrWhites: 0,
+      votingSeconds: 0,
+      discussionSeconds: 0,
+      descriptionSeconds: 0,
+    });
+
+    await playDescriptions(all, roomId);
+    await expectOk(host.socket, 'game:next');
+
+    const before = await stateOf(roomId);
+    expect(before.phase).toBe('VOTING');
+    expect(before.deadline).toBeNull();
+
+    // Only two of five vote, then the host forces it.
+    const target = before.alive.find((id) => id !== host.playerId)!;
+    await expectOk(host.socket, 'game:vote', { targetId: target });
+    const second = all.find((c) => c.playerId !== host.playerId && c.playerId !== target)!;
+    await expectOk(second.socket, 'game:vote', { targetId: target });
+
+    expect((await stateOf(roomId)).phase).toBe('VOTING');
+
+    await expectOk(host.socket, 'game:next');
+
+    const after = await stateOf(roomId);
+    expect(after.phase).toBe('ELIMINATION');
+    expect(after.voteHistory.at(-1)?.eliminatedId).toBe(target);
+    expect(after.alive).not.toContain(target);
+  });
+
   it('stops an eliminated player from voting in the next round', async () => {
     const { host, all, roomId } = await startTable(7, { undercovers: 1, mrWhites: 0 });
     await playDescriptions(all, roomId);

@@ -45,8 +45,12 @@ export interface ReduceContext<TSecret> {
 export interface GameModule<TSettings, TState, TAction, TSecret> {
   meta: GameMeta;
   defaultSettings(playerCount: number): TSettings;
-  /** Returns human-readable errors; empty array means the config may start. */
-  validateSettings(settings: TSettings, playerCount: number): string[];
+  /**
+   * Returns human-readable errors; an empty array means the config is valid.
+   * `playerCount` is null when validating a config that is not being started
+   * yet, which skips the rules that compare roles against the roster.
+   */
+  validateSettings(settings: TSettings, playerCount: number | null): string[];
   setup(input: SetupInput<TSettings>): SetupResult<TState, TSecret>;
   /** Must be pure: all randomness and clock reads come from the context. */
   reduce(

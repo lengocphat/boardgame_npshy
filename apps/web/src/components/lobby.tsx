@@ -18,7 +18,13 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
   const game = getGame(room.gameId);
   const isHost = room.hostId === youId;
   const me = room.players.find((p) => p.playerId === youId);
-  const settings = room.settings as { undercovers?: number; mrWhites?: number };
+  const settings = room.settings as {
+    undercovers?: number;
+    mrWhites?: number;
+    descriptionSeconds?: number;
+    discussionSeconds?: number;
+    votingSeconds?: number;
+  };
   const inviteUrl = `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/join/${room.code}`;
 
   const minPlayers = game?.meta.minPlayers ?? 3;
@@ -167,6 +173,34 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                 <p className="mt-3 text-xs text-white/45">
                   Số dân thường phải nhiều hơn tổng số Undercover và Mr. White.
                 </p>
+
+                <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-4">
+                  <p className="text-sm font-medium text-white/70">Thời gian</p>
+                  <Seconds
+                    label="Mô tả"
+                    value={settings.descriptionSeconds ?? 45}
+                    onChange={(value) =>
+                      onSend('room:settings', { settings: { descriptionSeconds: value } })
+                    }
+                  />
+                  <Seconds
+                    label="Thảo luận"
+                    value={settings.discussionSeconds ?? 120}
+                    onChange={(value) =>
+                      onSend('room:settings', { settings: { discussionSeconds: value } })
+                    }
+                  />
+                  <Seconds
+                    label="Bỏ phiếu"
+                    value={settings.votingSeconds ?? 45}
+                    onChange={(value) =>
+                      onSend('room:settings', { settings: { votingSeconds: value } })
+                    }
+                  />
+                  <p className="text-xs text-white/45">
+                    Từ 10 đến 600 giây, hoặc 0 để tắt đồng hồ (chủ phòng tự bấm tiếp).
+                  </p>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -207,6 +241,52 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
           {enoughPlayers ? 'Bắt đầu' : `Cần ít nhất ${minPlayers} người`}
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * Steps in 15s jumps between 0 and 600.
+ *
+ * Stepping from 0 lands on 15, never on 1–9, so the UI cannot produce a value
+ * the server would reject (valid is 0, or 10–600). The server still validates:
+ * this only keeps the control from offering an invalid one.
+ */
+function Seconds({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const step = (delta: number) => Math.min(600, Math.max(0, value + delta * 15));
+
+  return (
+    <div className="flex items-center gap-3">
+      <span className="flex-1 text-sm text-white/70">{label}</span>
+      <button
+        type="button"
+        aria-label={`Giảm thời gian ${label}`}
+        disabled={value === 0}
+        onClick={() => onChange(step(-1))}
+        className="size-9 rounded-lg bg-white/5 text-lg transition enabled:hover:bg-white/10 disabled:opacity-30"
+      >
+        −
+      </button>
+      <span className="w-16 text-center font-mono text-sm font-bold">
+        {value === 0 ? 'Tắt' : `${value}s`}
+      </span>
+      <button
+        type="button"
+        aria-label={`Tăng thời gian ${label}`}
+        disabled={value >= 600}
+        onClick={() => onChange(step(1))}
+        className="size-9 rounded-lg bg-white/5 text-lg transition enabled:hover:bg-white/10 disabled:opacity-30"
+      >
+        +
+      </button>
     </div>
   );
 }

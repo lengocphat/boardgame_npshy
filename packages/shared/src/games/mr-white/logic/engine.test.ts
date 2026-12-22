@@ -322,21 +322,21 @@ describe('settings validation', () => {
 
   it('rejects a config with no infiltrators', () => {
     const errors = validateSettings(makeSettings({ undercovers: 0, mrWhites: 0 }), 6);
-    expect(errors.join(' ')).toMatch(/at least one Undercover/i);
+    expect(errors.join(' ')).toMatch(/một Undercover hoặc Mr\. White/i);
   });
 
   it('rejects a config with no civilians', () => {
     const errors = validateSettings(makeSettings({ undercovers: 6, mrWhites: 0 }), 6);
-    expect(errors.join(' ')).toMatch(/at least one Civilian/i);
+    expect(errors.join(' ')).toMatch(/ít nhất một dân thường/i);
   });
 
   it('rejects a config that would end instantly', () => {
     const errors = validateSettings(makeSettings({ undercovers: 3, mrWhites: 0 }), 6);
-    expect(errors.join(' ')).toMatch(/outnumber/i);
+    expect(errors.join(' ')).toMatch(/nhiều hơn tổng số/i);
   });
 
   it('rejects too few players', () => {
-    expect(validateSettings(makeSettings(), 2).join(' ')).toMatch(/at least 3 players/i);
+    expect(validateSettings(makeSettings(), 2).join(' ')).toMatch(/ít nhất 3 người/i);
   });
 
   it('rejects a custom pair with two identical words', () => {
@@ -344,11 +344,24 @@ describe('settings validation', () => {
       makeSettings({ customPair: { civilian: 'Mèo', undercover: ' mèo ' } }),
       6,
     );
-    expect(errors.join(' ')).toMatch(/two different words/i);
+    expect(errors.join(' ')).toMatch(/hai từ khác nhau/i);
+  });
+
+  it('skips roster-dependent rules when there is no player count yet', () => {
+    // A host configuring an almost-empty lobby must still be able to save:
+    // three undercovers is illegal for 6 players but fine as a stored config.
+    expect(validateSettings(makeSettings({ undercovers: 3, mrWhites: 0 }), null)).toEqual([]);
+    // Shape rules still apply with no roster.
+    expect(validateSettings(makeSettings({ undercovers: 0, mrWhites: 0 }), null).join(' ')).toMatch(
+      /một Undercover hoặc Mr\. White/i,
+    );
+    expect(validateSettings(makeSettings({ votingSeconds: 5 }), null).join(' ')).toMatch(
+      /Thời gian bỏ phiếu/,
+    );
   });
 
   it('rejects out-of-range timers', () => {
-    expect(validateSettings(makeSettings({ votingSeconds: 5 }), 6).join(' ')).toMatch(/Voting timer/);
+    expect(validateSettings(makeSettings({ votingSeconds: 5 }), 6).join(' ')).toMatch(/Thời gian bỏ phiếu/);
     expect(validateSettings(makeSettings({ votingSeconds: 0 }), 6)).toEqual([]);
   });
 });

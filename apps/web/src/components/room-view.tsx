@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
 import { useRoom } from '@/hooks/use-room';
+import { useVoice } from '@/hooks/use-voice';
+import { VoiceBar } from './voice-bar';
 import { Lobby } from './lobby';
 import { RoleReveal } from './game/role-reveal';
 import { Play } from './game/play';
@@ -20,10 +22,16 @@ export function RoomView({ roomId }: { roomId: string }) {
   const router = useRouter();
   const { room, you, secret, state, connected, error, kicked, send } = useRoom(roomId);
   const youId = you?.playerId ?? '';
+  const voice = useVoice(you?.playerId ?? null);
 
   useEffect(() => {
     if (kicked) router.push('/');
   }, [kicked, router]);
+
+  // Leaving the room must also drop the microphone, not merely navigate away.
+  useEffect(() => {
+    if (kicked) voice.stop();
+  }, [kicked, voice]);
 
   // Leaving is the only client-driven navigation; the server has already
   // vacated the seat by the time the room stops listing us.
@@ -59,6 +67,8 @@ export function RoomView({ roomId }: { roomId: string }) {
 
   return (
     <main className="w-full flex-1">
+      <VoiceBar voice={voice} peerCount={room.players.length} />
+
       {!connected && (
         <p className="bg-amber-500/20 py-2 text-center text-sm text-amber-100">
           Mất kết nối — đang thử lại…

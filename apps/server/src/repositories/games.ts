@@ -397,10 +397,58 @@ const TIMED_PHASES = new Set(['DESCRIPTION', 'DISCUSSION', 'VOTING', 'GOLDEN_GUE
  * Votes already cast are counted rather than discarded.
  */
 export async function advanceOnDeadline(roomId: string): Promise<MrWhiteState | null> {
+  return advance(roomId, { actorId: null, requireExpiredDeadline: true });
+}
+
+/** Phases the host may move on from without waiting for a timer. */
+const HOST_ADVANCEABLE = new Set([
+  'ROLE_REVEAL',
+  'DESCRIPTION',
+  'DISCUSSION',
+  'VOTING',
+  'ELIMINATION',
+  'GOLDEN_GUESS',
+]);
+
+/**
+ * Host-driven advance: ending discussion early, or unsticking a phase that is
+ * waiting on someone who will never answer.
+ *
+ * VOTING is included deliberately. A ballot otherwise closes only when every
+ * living player has voted, so one disconnected player stalls the round until
+ * the timer rescues it — and with the voting timer set to 0 there is no timer,
+ * so it would stall forever. Forcing it counts the votes already cast.
+ */
+export async function hostAdvance(hostId: string, roomId: string): Promise<MrWhiteState> {
+  const room = await db.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
+  if (!room) throw new AppError('Phòng không tồn tại.', 404);
+  if (room.hostId !== hostId) throw new AppError('Chỉ chủ phòng làm được việc này.', 403);
+
+  const next = await advance(roomId, { actorId: hostId, requireExpiredDeadline: false });
+  if (!next) throw new AppError('Giai đoạn này không thể bỏ qua.', 409);
+  return next;
+}
+
+/**
+ * Moves a phase on, either because its deadline passed or because the host
+ * forced it. Shared so both paths close a ballot the same way: with the votes
+ * actually cast, rather than discarding them.
+ */
+async function advance(
+  roomId: string,
+  opts: { actorId: string | null; requireExpiredDeadline: boolean },
+): Promise<MrWhiteState | null> {
   return withLiveSession(roomId, async (tx, session) => {
     const { state, settings } = session;
-    if (!TIMED_PHASES.has(state.phase)) return null;
-    if (!state.deadline || new Date(state.deadline).getTime() > Date.now()) return null;
+
+    const phases = opts.requireExpiredDeadline ? TIMED_PHASES : HOST_ADVANCEABLE;
+    if (!phases.has(state.phase)) return null;
+
+    if (opts.requireExpiredDeadline) {
+      // The client only *reports* expiry; this re-check against the server's
+      // own clock is what stops a fast device skipping a phase early.
+      if (!state.deadline || new Date(state.deadline).getTime() > Date.now()) return null;
+    }
 
     const secrets = await loadSecrets(tx, session.id);
     const game = requireGame(session.gameId);
@@ -417,31 +465,13 @@ export async function advanceOnDeadline(roomId: string): Promise<MrWhiteState | 
       };
     }
 
-    const next = game.reduce(state, action, settings, { secrets, now: new Date(), rng }) as MrWhiteState;
-    await commitState(tx, session, next, action, null, secrets, roomId);
+    const next = game.reduce(state, action, settings, {
+      secrets,
+      now: new Date(),
+      rng,
+    }) as MrWhiteState;
+    await commitState(tx, session, next, action, opts.actorId, secrets, roomId);
     return next;
-  });
-}
-
-/** Phases the host may move on from without waiting for a timer. */
-const HOST_ADVANCEABLE = new Set(['ROLE_REVEAL', 'DISCUSSION', 'ELIMINATION', 'GOLDEN_GUESS']);
-
-/**
- * Host-driven advance: ending discussion early, or moving past a phase that
- * has no timer at all (the elimination reveal, and role reveal if someone is
- * slow to confirm). Timed phases expiring on their own go through
- * `advanceOnDeadline` instead, which any player may trigger.
- */
-export async function hostAdvance(hostId: string, roomId: string): Promise<MrWhiteState> {
-  const room = await db.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
-  if (!room) throw new AppError('Phòng không tồn tại.', 404);
-  if (room.hostId !== hostId) throw new AppError('Chỉ chủ phòng làm được việc này.', 403);
-
-  return applyAction(hostId, roomId, (session) => {
-    if (!HOST_ADVANCEABLE.has(session.state.phase)) {
-      throw new AppError('Giai đoạn này phải chờ người chơi hoặc hết giờ.', 409);
-    }
-    return { type: 'ADVANCE' };
   });
 }
 

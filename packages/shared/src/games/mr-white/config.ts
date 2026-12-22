@@ -23,60 +23,75 @@ export function defaultSettings(playerCount: number): MrWhiteSettings {
 }
 
 /**
- * Every rule that could produce an unplayable game. Run on the server before a
- * session is created — the client form uses it only to show the same messages.
+ * Every rule that could produce an unplayable game.
+ *
+ * `playerCount` is null while the host is still configuring an empty-ish lobby:
+ * the rules that compare roles against the roster are only meaningful at
+ * kickoff, and applying them earlier means a host with one player in the room
+ * cannot change any setting at all. Pass the real count from `game:start`,
+ * which is the call that decides.
  */
-export function validateSettings(settings: MrWhiteSettings, playerCount: number): string[] {
+export function validateSettings(
+  settings: MrWhiteSettings,
+  playerCount: number | null,
+): string[] {
   const errors: string[] = [];
 
-  if (playerCount < MIN_PLAYERS) errors.push(`Need at least ${MIN_PLAYERS} players to start.`);
-  if (playerCount > MAX_PLAYERS) errors.push(`At most ${MAX_PLAYERS} players per room.`);
-
   const { undercovers, mrWhites } = settings;
-  if (!Number.isInteger(undercovers) || undercovers < 0) errors.push('Undercover count must be 0 or more.');
-  if (!Number.isInteger(mrWhites) || mrWhites < 0) errors.push('Mr. White count must be 0 or more.');
-
-  const infiltrators = undercovers + mrWhites;
-  const civilians = playerCount - infiltrators;
-  if (infiltrators < 1) errors.push('Enable at least one Undercover or Mr. White.');
-  if (civilians < 1) errors.push('There must be at least one Civilian.');
-  // Equal counts would satisfy the infiltrator win condition before the first
-  // clue is even given.
-  else if (civilians <= infiltrators) {
-    errors.push('Civilians must outnumber Undercovers and Mr. Whites, or the game ends instantly.');
+  if (!Number.isInteger(undercovers) || undercovers < 0) {
+    errors.push('Số Undercover phải từ 0 trở lên.');
+  }
+  if (!Number.isInteger(mrWhites) || mrWhites < 0) {
+    errors.push('Số Mr. White phải từ 0 trở lên.');
   }
 
-  // A lone Mr. White with no word and no Undercover has nothing to blend into.
-  if (undercovers === 0 && mrWhites > 0 && civilians < 3) {
-    errors.push('Mr. White without Undercovers needs at least 3 Civilians.');
+  const infiltrators = undercovers + mrWhites;
+  if (infiltrators < 1) errors.push('Cần ít nhất một Undercover hoặc Mr. White.');
+
+  if (playerCount !== null) {
+    if (playerCount < MIN_PLAYERS) errors.push(`Cần ít nhất ${MIN_PLAYERS} người để bắt đầu.`);
+    if (playerCount > MAX_PLAYERS) errors.push(`Mỗi phòng tối đa ${MAX_PLAYERS} người.`);
+
+    const civilians = playerCount - infiltrators;
+    if (civilians < 1) errors.push('Phải có ít nhất một dân thường.');
+    // Equal counts would satisfy the infiltrator win condition before the first
+    // clue is even given.
+    else if (civilians <= infiltrators) {
+      errors.push('Dân thường phải nhiều hơn tổng số Undercover và Mr. White.');
+    }
+
+    // A lone Mr. White with no word and no Undercover has nothing to blend into.
+    if (undercovers === 0 && mrWhites > 0 && civilians < 3) {
+      errors.push('Mr. White mà không có Undercover thì cần ít nhất 3 dân thường.');
+    }
   }
 
   for (const [label, value] of [
-    ['Description timer', settings.descriptionSeconds],
-    ['Discussion timer', settings.discussionSeconds],
-    ['Voting timer', settings.votingSeconds],
+    ['Thời gian mô tả', settings.descriptionSeconds],
+    ['Thời gian thảo luận', settings.discussionSeconds],
+    ['Thời gian bỏ phiếu', settings.votingSeconds],
   ] as const) {
     if (value !== 0 && (value < 10 || value > 600)) {
-      errors.push(`${label} must be 0 (off) or between 10 and 600 seconds.`);
+      errors.push(`${label} phải là 0 (tắt) hoặc từ 10 đến 600 giây.`);
     }
   }
 
   // Validation runs on whatever a client sent, so a missing block must produce
   // an error, never a crash.
   if (!settings.points || typeof settings.points !== 'object') {
-    errors.push('Missing scoring values.');
+    errors.push('Thiếu cấu hình điểm.');
   } else
   for (const [label, value] of Object.entries(settings.points)) {
     if (!Number.isInteger(value) || value < 0 || value > 100) {
-      errors.push(`Score value "${label}" must be a whole number from 0 to 100.`);
+      errors.push(`Điểm "${label}" phải là số nguyên từ 0 đến 100.`);
     }
   }
 
   if (settings.customPair) {
     const { civilian, undercover } = settings.customPair;
-    if (!civilian.trim() || !undercover.trim()) errors.push('Custom word pair needs both words.');
+    if (!civilian.trim() || !undercover.trim()) errors.push('Cặp từ tự chọn cần đủ hai từ.');
     else if (civilian.trim().toLowerCase() === undercover.trim().toLowerCase()) {
-      errors.push('Custom word pair must use two different words.');
+      errors.push('Cặp từ tự chọn phải là hai từ khác nhau.');
     }
   }
 

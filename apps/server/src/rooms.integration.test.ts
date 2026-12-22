@@ -48,7 +48,7 @@ async function newPlayer(nickname: string): Promise<{ socket: Socket; playerId: 
   return { socket, playerId: session.playerId };
 }
 
-function emit<T>(socket: Socket, event: string, payload: unknown): Promise<AckResult<T>> {
+function emit<T>(socket: Socket, event: string, payload: unknown = {}): Promise<AckResult<T>> {
   return new Promise((resolve) => socket.emit(event, payload, resolve));
 }
 
@@ -252,6 +252,110 @@ describe('authorisation', () => {
       settings: { undercovers: 0, mrWhites: 0 },
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('voice signalling', () => {
+  /** Resolves on the next event of this name, or rejects after `ms`. */
+  function waitFor<T>(socket: Socket, event: string, ms = 2000): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timeout waiting for ${event}`)), ms);
+      socket.once(event, (payload: T) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+    });
+  }
+
+  async function roomWithTwo(label: string) {
+    const host = await newPlayer(`VH${label}`);
+    const created = await emit<{ roomId: string; code: string }>(host.socket, 'room:create', {
+      gameId: 'mr-white',
+    });
+    if (!created.ok) throw new Error('setup failed');
+    const guest = await newPlayer(`VG${label}`);
+    await emit(guest.socket, 'room:join', { code: created.data.code });
+    return { host, guest, code: created.data.code, roomId: created.data.roomId };
+  }
+
+  it('reports existing voice peers to a joiner', async () => {
+    const { host, guest } = await roomWithTwo('1');
+
+    const first = await emit<{ peers: string[] }>(host.socket, 'voice:join');
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.data.peers).toEqual([]);
+
+    const announced = waitFor<{ playerId: string }>(host.socket, 'voice:peer-joined');
+    const second = await emit<{ peers: string[] }>(guest.socket, 'voice:join');
+    if (!second.ok) return;
+
+    // The joiner learns who to dial; the existing peer is told someone arrived.
+    expect(second.data.peers).toEqual([host.playerId]);
+    expect((await announced).playerId).toBe(guest.playerId);
+  });
+
+  it('relays a signal to the named peer only', async () => {
+    const { host, guest } = await roomWithTwo('2');
+    await emit(host.socket, 'voice:join');
+    await emit(guest.socket, 'voice:join');
+
+    const incoming = waitFor<{ from: string; signal: { kind: string; sdp: string } }>(
+      guest.socket,
+      'voice:signal',
+    );
+    const sent = await emit(host.socket, 'voice:signal', {
+      to: guest.playerId,
+      signal: { kind: 'offer', sdp: 'v=0 fake-sdp' },
+    });
+    expect(sent.ok).toBe(true);
+
+    const received = await incoming;
+    expect(received.from).toBe(host.playerId);
+    expect(received.signal.kind).toBe('offer');
+    expect(received.signal.sdp).toBe('v=0 fake-sdp');
+  });
+
+  it('refuses to relay a signal to someone outside the room', async () => {
+    const { host } = await roomWithTwo('3');
+    await emit(host.socket, 'voice:join');
+
+    const outsider = await newPlayer('VOutsider');
+    const result = await emit(host.socket, 'voice:signal', {
+      to: outsider.playerId,
+      signal: { kind: 'offer', sdp: 'v=0' },
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatch(/không ở trong phòng/i);
+  });
+
+  it('rejects a malformed signal', async () => {
+    const { host } = await roomWithTwo('4');
+    await emit(host.socket, 'voice:join');
+
+    const badKind = await emit(host.socket, 'voice:signal', {
+      to: host.playerId,
+      signal: { kind: 'nonsense' },
+    });
+    expect(badKind.ok).toBe(false);
+
+    const badTarget = await emit(host.socket, 'voice:signal', {
+      to: 'not-a-uuid',
+      signal: { kind: 'offer', sdp: '' },
+    });
+    expect(badTarget.ok).toBe(false);
+  });
+
+  it('tells the room when someone drops out of voice', async () => {
+    const { host, guest } = await roomWithTwo('5');
+    await emit(host.socket, 'voice:join');
+    await emit(guest.socket, 'voice:join');
+
+    const left = waitFor<{ playerId: string }>(host.socket, 'voice:peer-left');
+    await emit(guest.socket, 'voice:leave');
+    expect((await left).playerId).toBe(guest.playerId);
   });
 });
 

@@ -31,7 +31,7 @@ count as the same player.
 ```bash
 npm run typecheck
 npm run lint
-npm test          # 40 engine unit tests + 28 socket integration tests
+npm test          # 41 engine unit tests + 34 socket integration tests
 ```
 
 The integration tests run against the database in `DATABASE_URL` and clean up
@@ -164,11 +164,43 @@ not a backup.
 | `SESSION_RATE_LIMIT` | server | Session creations per IP per minute (default 60). Keep generous: friends on one WiFi share an IP. |
 | `NEXT_PUBLIC_SERVER_URL` | web | Socket server origin. Inlined at build time. |
 | `NEXT_PUBLIC_SITE_URL` | web | Used to build invite links. Inlined at build time. |
+| `NEXT_PUBLIC_ICE_SERVERS` | web | JSON array of ICE servers for voice chat. Defaults to public STUN. Inlined at build time. |
 | `POSTGRES_PASSWORD` | compose | Required on the VPS. |
 | `PUBLIC_URL` | compose | Your public hostname. |
 
 Never commit `.env`. `.env.example` is the committed template and must only ever
 contain placeholders.
+
+## Voice chat
+
+Voice is peer-to-peer over WebRTC in a full mesh: audio never passes through
+the server, which only relays offers, answers and ICE candidates between two
+players in the same room.
+
+Two consequences worth knowing before your friends complain:
+
+**Microphones need a secure context.** Browsers refuse `getUserMedia` over plain
+HTTP, except on localhost. Over the tunnel you have HTTPS, so this is fine — but
+exposing the app any other way without TLS silently kills voice.
+
+**STUN alone does not connect everyone.** The default public STUN servers work
+on most home networks, but a player behind carrier-grade NAT — common on
+Vietnamese mobile networks — cannot be reached without a TURN relay. The voice
+bar shows how many peers actually connected, so a persistent "0/3 kết nối" with
+everyone's mic on means TURN, not a bug.
+
+To add one, set `NEXT_PUBLIC_ICE_SERVERS` and rebuild the web app:
+
+```bash
+NEXT_PUBLIC_ICE_SERVERS=[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]
+```
+
+Note those credentials ship to the browser, so they are public. For anything
+beyond friends, serve short-lived HMAC credentials from the server instead.
+
+**Mesh does not scale past a handful.** Each player uploads one stream per other
+player, so 8 players is ~7 upstreams each. Fine for a party game; an SFU would
+be the answer for larger rooms.
 
 ## Operational notes
 

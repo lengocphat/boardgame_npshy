@@ -291,7 +291,6 @@ export async function updateSettings(
   if (room.status === 'IN_GAME') throw new AppError('Không đổi cài đặt khi đang chơi.', 409);
 
   const game = requireGame(room.gameId);
-  const seated = await db.roomPlayer.count({ where: { roomId, leftAt: null } });
 
   // Merged, not replaced: a settings form sends only the fields it edits, and
   // replacing wholesale would silently drop scoring values and language.
@@ -302,9 +301,10 @@ export async function updateSettings(
   const merged = { ...current, ...settings };
   if ('undercovers' in settings || 'mrWhites' in settings) merged.rolesPinned = true;
 
-  // Validated with the same function the client used, so the player sees the
-  // same message either way — but this call is the one that decides.
-  const errors = game.validateSettings(merged, seated);
+  // null, not the current headcount: a host configures the room while friends
+  // are still arriving, and checking roles against a roster of one would reject
+  // every edit. `game:start` validates against the real count.
+  const errors = game.validateSettings(merged, null);
   if (errors.length > 0) throw new AppError(errors.join(' '));
 
   await db.room.update({ where: { id: roomId }, data: { settings: merged as object } });
