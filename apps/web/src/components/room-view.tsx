@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
@@ -32,6 +32,26 @@ export function RoomView({ roomId }: { roomId: string }) {
   useEffect(() => {
     if (kicked) voice.stop();
   }, [kicked, voice]);
+
+  /**
+   * Acts, then navigates away on a successful leave.
+   *
+   * Leaving cannot wait for the room broadcast: the server removes the socket
+   * from the room channel before publishing, so the person who left is the one
+   * client that never receives the update. Acting on the ack is what makes the
+   * button work at all.
+   */
+  const act = useCallback(
+    async (event: Parameters<typeof send>[0], payload?: unknown) => {
+      const ok = await send(event, payload);
+      if (ok && event === 'room:leave') {
+        voice.stop();
+        router.push('/');
+      }
+      return ok;
+    },
+    [send, voice, router],
+  );
 
   // Leaving is the only client-driven navigation; the server has already
   // vacated the seat by the time the room stops listing us.
@@ -89,14 +109,14 @@ export function RoomView({ roomId }: { roomId: string }) {
           exit={{ opacity: 0, y: -12 }}
           transition={{ duration: 0.22 }}
         >
-          {!state && <Lobby room={room} youId={youId} onSend={send} />}
+          {!state && <Lobby room={room} youId={youId} onSend={act} />}
 
           {state && phase === 'ROLE_REVEAL' && (
             <RoleReveal
               secret={secret}
               state={state}
               youId={youId}
-              onConfirm={() => send('game:reveal-confirm')}
+              onConfirm={() => act('game:reveal-confirm')}
             />
           )}
 
@@ -106,13 +126,13 @@ export function RoomView({ roomId }: { roomId: string }) {
               state={state}
               secret={secret}
               youId={youId}
-              onPlayAgain={() => send('game:start')}
-              onLeave={() => send('room:leave')}
+              onPlayAgain={() => act('game:start')}
+              onLeave={() => act('room:leave')}
             />
           )}
 
           {state && phase && !['ROLE_REVEAL', 'GAME_OVER'].includes(phase) && (
-            <Play room={room} state={state} youId={youId} onSend={send} />
+            <Play room={room} state={state} youId={youId} onSend={act} />
           )}
         </motion.div>
       </AnimatePresence>

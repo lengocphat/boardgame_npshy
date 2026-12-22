@@ -15,7 +15,7 @@ export interface RoomConnection {
   error: string | null;
   kicked: boolean;
   clearError: () => void;
-  send: (event: Parameters<typeof ask>[0], payload?: unknown) => Promise<void>;
+  send: (event: Parameters<typeof ask>[0], payload?: unknown) => Promise<boolean>;
 }
 
 /**
@@ -79,12 +79,15 @@ export function useRoom(roomId: string): RoomConnection {
     };
   }, [roomId]);
 
+  /** Resolves true when the server accepted the action. */
   const send = useCallback(async (event: Parameters<typeof ask>[0], payload: unknown = {}) => {
     try {
       await ask(event, payload);
       setError(null);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Có lỗi xảy ra.');
+      return false;
     }
   }, []);
 

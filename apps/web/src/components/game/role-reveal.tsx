@@ -6,10 +6,20 @@ import { Check, Eye, EyeOff } from 'lucide-react';
 import type { MrWhiteState, SecretView } from '@party/shared';
 
 const ROLE_COPY = {
-  CIVILIAN: { title: 'Dân thường', hint: 'Tìm ra kẻ giả mạo.', glow: 'from-emerald-400 to-cyan-500' },
-  UNDERCOVER: { title: 'Undercover', hint: 'Từ của bạn hơi khác. Đừng để lộ.', glow: 'from-amber-400 to-orange-600' },
-  MR_WHITE: { title: 'Mr. White', hint: 'Bạn không có từ nào. Hãy nghe và ứng biến.', glow: 'from-fuchsia-400 to-purple-600' },
+  CIVILIAN: { title: 'Dân thường', hint: 'Tìm ra kẻ giả mạo.' },
+  UNDERCOVER: { title: 'Undercover', hint: 'Từ của bạn hơi khác. Đừng để lộ.' },
+  MR_WHITE: { title: 'Mr. White', hint: 'Bạn không có từ nào. Hãy nghe và ứng biến.' },
 } as const;
+
+/**
+ * One face-up colour for every role, deliberately.
+ *
+ * Colour-coding the roles leaks them to anyone sitting nearby: they never need
+ * to read the card, only to notice that one phone glowed orange. Players are
+ * usually around the same table, so the card must look identical from across it
+ * and only differ in text you have to be looking at to read.
+ */
+const CARD_FACE = 'from-neon-purple to-neon-pink';
 
 /**
  * Shows the player their own role.
@@ -71,9 +81,7 @@ export function RoleReveal({
           */}
           <span
             aria-hidden={!revealed}
-            className={`absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-3xl bg-linear-to-br p-5 [backface-visibility:hidden] [transform:rotateY(180deg)] ${
-              copy?.glow ?? 'from-slate-600 to-slate-800'
-            }`}
+            className={`absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-3xl bg-linear-to-br p-5 [backface-visibility:hidden] [transform:rotateY(180deg)] ${CARD_FACE}`}
           >
             {revealed && (
               <>
