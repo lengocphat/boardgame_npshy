@@ -43,29 +43,56 @@ function Timer({ state, onSend }: { state: MrWhiteState; onSend: Send }) {
   );
 }
 
+/**
+ * Every clue given so far, newest round first.
+ *
+ * The whole game is comparing what people said across rounds, so earlier rounds
+ * stay on screen rather than being replaced — including clues from players who
+ * have since been eliminated, which are often the most telling.
+ */
 function Clues({ room, state }: { room: RoomView; state: MrWhiteState }) {
-  const thisRound = state.clues.filter((clue) => clue.round === state.round);
-  if (thisRound.length === 0) return null;
+  if (state.clues.length === 0) return null;
+
+  const rounds = [...new Set(state.clues.map((clue) => clue.round))].sort((a, b) => b - a);
 
   return (
-    <ul className="flex flex-col gap-2">
-      {thisRound.map((clue) => (
-        <motion.li
-          key={`${clue.playerId}-${clue.at}`}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-2.5"
-        >
-          <span className="text-xl" aria-hidden>
-            {avatarOf(room, clue.playerId)}
-          </span>
-          <span className="text-sm text-white/60">{nameOf(room, clue.playerId)}</span>
-          <span className="ml-auto font-semibold">
-            {clue.text || <span className="text-white/40 italic">hết giờ</span>}
-          </span>
-        </motion.li>
+    <section className="flex flex-col gap-3">
+      {rounds.map((round) => (
+        <div key={round} className={round === state.round ? undefined : 'opacity-65'}>
+          {/* Only worth labelling once there is more than one round to compare. */}
+          {rounds.length > 1 && (
+            <p className="mb-1.5 text-xs font-semibold tracking-widest text-white/40 uppercase">
+              Vòng {round}
+            </p>
+          )}
+          <ul className="flex flex-col gap-2">
+            {state.clues
+              .filter((clue) => clue.round === round)
+              .map((clue) => {
+                const out = !state.alive.includes(clue.playerId);
+                return (
+                  <motion.li
+                    key={`${clue.playerId}-${clue.at}`}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-2.5"
+                  >
+                    <span className={`text-xl ${out ? 'grayscale' : ''}`} aria-hidden>
+                      {avatarOf(room, clue.playerId)}
+                    </span>
+                    <span className={`text-sm ${out ? 'text-white/35 line-through' : 'text-white/60'}`}>
+                      {nameOf(room, clue.playerId)}
+                    </span>
+                    <span className={`ml-auto font-semibold ${out ? 'text-white/45' : ''}`}>
+                      {clue.text || <span className="text-white/40 italic">hết giờ</span>}
+                    </span>
+                  </motion.li>
+                );
+              })}
+          </ul>
+        </div>
       ))}
-    </ul>
+    </section>
   );
 }
 
@@ -282,6 +309,8 @@ function Voting({
           </li>
         ))}
       </ul>
+
+      <Clues room={room} state={state} />
     </>
   );
 }
