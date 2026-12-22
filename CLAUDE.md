@@ -1,8 +1,8 @@
 # Architecture and conventions
 
 A self-hosted real-time multiplayer party game platform. First playable game:
-Mr. White (Undercover). The platform is built so a second game is a new folder
-plus one line in the registry.
+Mr. White (Undercover). See "Adding a second game" for what is genuinely shared
+and what is not.
 
 ## Stack
 
@@ -66,6 +66,39 @@ it needs game behaviour, add it to the `GameModule` interface.
 The engine lives in `shared` rather than server-only deliberately: the *rules*
 are not secret, only the *data* is. Sharing it lets the client validate settings
 and render phases with the same code the server decides with.
+
+## Adding a second game
+
+Read this before believing the registry makes games pluggable. It does, at the
+metadata and engine level. Three layers are still written for Mr. White.
+
+**Already generic — reuse as is:**
+
+- Rooms, seats, join codes, presence, host migration, kick (`repositories/rooms.ts`)
+- Guest identity and the socket handshake
+- Voice chat and its signalling
+- `GameModule`, `registry.ts`, the game library UI
+- The action-log + snapshot persistence shape, and `withLiveSession`'s row lock
+
+**Written for Mr. White — a second game must extend, not inherit:**
+
+- `socket.ts` registers `game:clue`, `game:vote`, `game:guess`,
+  `game:reveal-confirm`. Those are Mr. White moves, not platform events. Another
+  game needs its own, or the contract needs a generic `game:action` carrying a
+  game-specific payload the module validates.
+- `repositories/games.ts` is typed to `MrWhiteState` / `MrWhiteAction`
+  throughout, and `startGame` resolves a word pair — a Mr. White concept — by
+  writing it into `settings.customPair`. Generalising means moving the
+  "prepare a secret" step into `GameModule`.
+- `room-view.tsx` switches on Mr. White phase names (`ROLE_REVEAL`,
+  `GAME_OVER`) to pick a screen. A second game needs its own screen map.
+- `finalise()` writes a Mr. White-shaped result payload and the role counters in
+  `player_statistics`.
+
+**The cheapest honest path** is to add the second game alongside, let the
+duplication show where the real seam is, and extract only what both games
+actually share. Generalising the dispatch layer from a single example tends to
+produce an abstraction that fits neither.
 
 ## State and persistence
 
