@@ -13,7 +13,7 @@ let socket: GameSocket | null = null;
  * single public hostname. In development nothing routes those paths on :3000,
  * so it points straight at the game server.
  */
-function serverOrigin(): string | undefined {
+export function serverOrigin(): string | undefined {
   return process.env.NEXT_PUBLIC_SERVER_URL || undefined;
 }
 
@@ -61,6 +61,14 @@ export function ask<T = void>(
       else reject(new Error(result.error));
     });
   });
+}
+
+/** GET against the game server with the session cookie attached. */
+export async function apiGet<T>(path: string): Promise<T> {
+  const response = await fetch(`${serverOrigin() ?? ''}${path}`, { credentials: 'include' });
+  const data = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? `GET ${path} failed.`);
+  return data;
 }
 
 export async function createSession(nickname: string, avatar: string): Promise<void> {

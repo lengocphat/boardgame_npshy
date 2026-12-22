@@ -12,6 +12,7 @@ import {
   tokenFromCookieHeader,
 } from './auth';
 import { pingDatabase } from './db';
+import { iceServersFor, turnConfigured } from './ice';
 
 const sessionSchema = z.object({ nickname: nicknameSchema, avatar: avatarSchema });
 
@@ -85,6 +86,22 @@ export function createHttpApp() {
   app.get('/api/session', async (request, response) => {
     const token = tokenFromCookieHeader(request.headers.cookie);
     response.json({ session: await playerFromToken(token) });
+  });
+
+  /**
+   * ICE servers for voice chat, with freshly minted TURN credentials.
+   *
+   * Behind a session check: the credentials are short-lived but they are still
+   * credentials, and an open endpoint would hand anyone a relay.
+   */
+  app.get('/api/ice', async (request, response) => {
+    const player = await playerFromToken(tokenFromCookieHeader(request.headers.cookie));
+    if (!player) {
+      response.status(401).json({ error: 'Chưa có phiên chơi.' });
+      return;
+    }
+    response.setHeader('Cache-Control', 'no-store');
+    response.json({ iceServers: iceServersFor(player.playerId), turn: turnConfigured() });
   });
 
   /**

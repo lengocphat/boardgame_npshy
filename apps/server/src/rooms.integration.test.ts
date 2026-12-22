@@ -255,6 +255,34 @@ describe('authorisation', () => {
   });
 });
 
+describe('ICE servers', () => {
+  it('refuses to hand credentials to a caller with no session', async () => {
+    const response = await fetch(`${origin}/api/ice`);
+    expect(response.status).toBe(401);
+  });
+
+  it('serves STUN when no TURN relay is configured', async () => {
+    const session = await fetch(`${origin}/api/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'IceOne', avatar: '🧊' }),
+    });
+    const cookie = session.headers.get('set-cookie')!.split(';')[0];
+    createdPlayerIds.push(((await session.json()) as { session: { playerId: string } }).session.playerId);
+
+    const response = await fetch(`${origin}/api/ice`, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { iceServers: { urls: string[] }[]; turn: boolean };
+
+    // The default config has no TURN, so nothing here may carry a credential.
+    expect(body.turn).toBe(false);
+    expect(body.iceServers.length).toBeGreaterThan(0);
+    expect(body.iceServers.every((s) => s.urls.every((u) => u.startsWith('stun:')))).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('credential');
+  });
+
+});
+
 describe('voice signalling', () => {
   /** Resolves on the next event of this name, or rejects after `ms`. */
   function waitFor<T>(socket: Socket, event: string, ms = 2000): Promise<T> {

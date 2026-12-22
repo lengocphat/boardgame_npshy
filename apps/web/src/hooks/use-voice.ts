@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceSignal } from '@party/shared';
-import { ask, getSocket } from '@/lib/socket';
+import { apiGet, ask, getSocket } from '@/lib/socket';
 
 /**
  * Peer-to-peer voice chat over a full mesh.
@@ -16,17 +16,22 @@ import { ask, getSocket } from '@/lib/socket';
  * except on localhost.
  */
 
-/** STUN is enough for most home networks. See the TURN note in DEPLOYMENT.md. */
-function iceServers(): RTCIceServer[] {
-  const configured = process.env.NEXT_PUBLIC_ICE_SERVERS;
-  if (configured) {
-    try {
-      return JSON.parse(configured) as RTCIceServer[];
-    } catch {
-      // Fall through to the default rather than breaking voice entirely.
-    }
+/**
+ * Fetched from the server, not compiled in: TURN credentials are short-lived
+ * and must not sit in a public bundle. Falls back to public STUN so a failed
+ * fetch degrades to "works on most networks" rather than no voice at all.
+ */
+const FALLBACK_ICE: RTCIceServer[] = [
+  { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
+];
+
+async function fetchIceServers(): Promise<RTCIceServer[]> {
+  try {
+    const { iceServers } = await apiGet<{ iceServers: RTCIceServer[] }>('/api/ice');
+    return iceServers.length > 0 ? iceServers : FALLBACK_ICE;
+  } catch {
+    return FALLBACK_ICE;
   }
-  return [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 }
 
 export type PeerState = 'connecting' | 'connected' | 'failed';
@@ -53,6 +58,8 @@ export function useVoice(youId: string | null): VoiceConnection {
   const audioElements = useRef(new Map<string, HTMLAudioElement>());
   /** ICE that arrived before the remote description was set. */
   const pendingIce = useRef(new Map<string, RTCIceCandidateInit[]>());
+  /** Fetched once per voice session; peers are created synchronously from it. */
+  const ice = useRef<RTCIceServer[]>(FALLBACK_ICE);
 
   /**
    * Tears down one peer. Called on peer-left, on failure, and on stop.
@@ -95,7 +102,7 @@ export function useVoice(youId: string | null): VoiceConnection {
       const existing = connections.current.get(peerId);
       if (existing) return existing;
 
-      const pc = new RTCPeerConnection({ iceServers: iceServers() });
+      const pc = new RTCPeerConnection({ iceServers: ice.current });
       connections.current.set(peerId, pc);
       setPeers((current) => ({ ...current, [peerId]: 'connecting' }));
 
@@ -164,10 +171,16 @@ export function useVoice(youId: string | null): VoiceConnection {
         throw new Error('Trình duyệt chặn micro. Cần HTTPS (hoặc localhost).');
       }
 
-      localStream.current = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      });
+      // Fetched alongside the permission prompt, which is the slow part.
+      const [stream, servers] = await Promise.all([
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        }),
+        fetchIceServers(),
+      ]);
+      localStream.current = stream;
+      ice.current = servers;
 
       const { peers: existing } = await ask<{ peers: string[] }>('voice:join');
       setActive(true);

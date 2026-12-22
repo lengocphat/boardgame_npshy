@@ -5,6 +5,14 @@ import { z } from 'zod';
  * That is what makes the local -> VPS move a config change rather than a code
  * change: no hostname, port, URL or credential is written in source.
  */
+/** Comma-separated env lists all parse the same way. */
+function splitList(value: string): string[] {
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -14,15 +22,7 @@ const schema = z.object({
    * single-hostname tunnel this is just the public URL; in local development it
    * is also http://localhost:3000.
    */
-  CORS_ORIGINS: z
-    .string()
-    .default('http://localhost:3000')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((origin) => origin.trim())
-        .filter(Boolean),
-    ),
+  CORS_ORIGINS: z.string().default('http://localhost:3000').transform(splitList),
   /** Marks the session cookie Secure. Must be true behind HTTPS. */
   COOKIE_SECURE: z
     .enum(['true', 'false'])
@@ -36,6 +36,24 @@ const schema = z.object({
    * tight limit locks out everyone after the first few join.
    */
   SESSION_RATE_LIMIT: z.coerce.number().int().positive().default(60),
+
+  /** STUN is enough for most home networks and costs nothing. */
+  STUN_URLS: z
+    .string()
+    .default('stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302')
+    .transform(splitList),
+  /**
+   * TURN relay, for players whose NAT refuses a direct connection — common on
+   * mobile carriers. Empty disables it, leaving STUN only.
+   */
+  TURN_URLS: z.string().default('').transform(splitList),
+  /**
+   * Shared secret matching coturn's `static-auth-secret`. Credentials are
+   * derived from it per request and expire, so nothing long-lived is ever
+   * handed to a browser.
+   */
+  TURN_SECRET: z.string().default(''),
+  TURN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
 });
 
 export type Config = z.infer<typeof schema>;

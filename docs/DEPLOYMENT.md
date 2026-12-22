@@ -164,7 +164,12 @@ not a backup.
 | `SESSION_RATE_LIMIT` | server | Session creations per IP per minute (default 60). Keep generous: friends on one WiFi share an IP. |
 | `NEXT_PUBLIC_SERVER_URL` | web | Socket server origin. Inlined at build time. |
 | `NEXT_PUBLIC_SITE_URL` | web | Used to build invite links. Inlined at build time. |
-| `NEXT_PUBLIC_ICE_SERVERS` | web | JSON array of ICE servers for voice chat. Defaults to public STUN. Inlined at build time. |
+| `STUN_URLS` | server | Comma-separated STUN URLs for voice. Has a public default. |
+| `TURN_URLS` | server | Comma-separated TURN URLs. Empty disables the relay. |
+| `TURN_SECRET` | server | Shared secret matching coturn's `static-auth-secret`. |
+| `TURN_TTL_SECONDS` | server | Lifetime of a minted TURN credential (default 3600). |
+| `TURN_PUBLIC_IP` | compose | Public IP of the coturn host. Required with the `turn` profile. |
+| `TURN_REALM` | compose | coturn realm. Defaults to `party-boardgame`. |
 | `POSTGRES_PASSWORD` | compose | Required on the VPS. |
 | `PUBLIC_URL` | compose | Your public hostname. |
 
@@ -189,18 +194,63 @@ Vietnamese mobile networks — cannot be reached without a TURN relay. The voice
 bar shows how many peers actually connected, so a persistent "0/3 kết nối" with
 everyone's mic on means TURN, not a bug.
 
-To add one, set `NEXT_PUBLIC_ICE_SERVERS` and rebuild the web app:
-
-```bash
-NEXT_PUBLIC_ICE_SERVERS=[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]
-```
-
-Note those credentials ship to the browser, so they are public. For anything
-beyond friends, serve short-lived HMAC credentials from the server instead.
-
 **Mesh does not scale past a handful.** Each player uploads one stream per other
 player, so 8 players is ~7 upstreams each. Fine for a party game; an SFU would
 be the answer for larger rooms.
+
+### TURN
+
+Clients fetch `GET /api/ice` for their ICE servers. It requires a session and
+returns credentials that expire, derived from a shared secret the browser never
+sees — so nothing long-lived is handed out and a captured credential dies on its
+own. Credentials are never compiled into the bundle.
+
+> **TURN cannot run behind Cloudflare Tunnel.** The tunnel carries HTTP(S) only;
+> TURN needs its own public UDP and TCP ports. Running the app from home via the
+> tunnel therefore gives you STUN only, unless you either forward ports 3478 and
+> 49160–49200 on your router to this machine, or run TURN on a host with a
+> public IP. This is the main reason to move to a VPS.
+
+On a VPS, `docker-compose.yml` carries coturn behind an opt-in profile:
+
+```bash
+# .env
+TURN_SECRET=$(openssl rand -hex 32)
+TURN_PUBLIC_IP=203.0.113.10          # this host's public IP
+TURN_URLS=turn:game.example.com:3478,turns:game.example.com:5349
+
+docker compose --profile turn up -d
+```
+
+`TURN_SECRET` is shared between the app and coturn: the app signs credentials
+with it, coturn verifies them. Keep the two in step or every relay attempt
+fails authentication.
+
+coturn runs with `network_mode: host` because a relay must see real client
+addresses. Open these on the firewall, and nothing else:
+
+| Port | Protocol | Why |
+| --- | --- | --- |
+| 3478 | UDP + TCP | TURN/STUN |
+| 5349 | TCP | TURN over TLS, for networks that block UDP |
+| 49160–49200 | UDP | Relay range, matching `infra/coturn.conf` |
+
+`infra/coturn.conf` denies relaying to private address ranges, so a leaked
+credential cannot be used to reach machines inside the host network, and caps
+quotas so it cannot become someone's free proxy.
+
+To check it works, use the
+[Trickle ICE tool](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/):
+paste a TURN URL with a username and credential from `/api/ice` and look for a
+candidate of type `relay`. No relay candidate means TURN is not reachable —
+almost always a firewall or a wrong `external-ip`.
+
+### Managed TURN instead
+
+If you would rather not run coturn, any provider speaking the TURN REST API
+(Metered, Twilio, Xirsys) works by setting `TURN_URLS` and `TURN_SECRET` to
+theirs. Cloudflare's own TURN service uses a different credential API and would
+need a small change to `src/ice.ts`.
 
 ## Operational notes
 
