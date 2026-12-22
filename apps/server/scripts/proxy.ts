@@ -18,10 +18,10 @@ import { connect, type Socket } from 'node:net';
  *   PROXY_PORT=9000 npm run proxy
  */
 
-// Listen port and upstream port must come from different variables. `PORT` is
-// what a supervisor sets to tell *this* process where to listen, so reusing it
-// for the game server made the proxy forward to itself.
-const PORT = Number(process.env['PROXY_PORT'] ?? process.env['PORT'] ?? 8080);
+// Deliberately does NOT read the app's .env: `PORT` there means the game
+// server's port, and treating it as this process's listen port made the proxy
+// forward to itself. Every port here has its own variable.
+const PORT = Number(process.env['PROXY_PORT'] ?? 8080);
 const WEB = { host: '127.0.0.1', port: Number(process.env['WEB_PORT'] ?? 3000) };
 const API = { host: '127.0.0.1', port: Number(process.env['GAME_SERVER_PORT'] ?? 4000) };
 

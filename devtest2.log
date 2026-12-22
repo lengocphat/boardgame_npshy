@@ -1,0 +1,31 @@
+npm notice run party-boardgame@0.1.0 dev
+npm notice run concurrently -n server,web -c cyan,magenta "npm:dev:server" "npm:dev:web"
+[server] npm notice run party-boardgame@0.1.0 dev:server
+[server] npm notice run npm run dev --workspace=@party/server
+[web] npm notice run party-boardgame@0.1.0 dev:web
+[web] npm notice run npm run dev --workspace=@party/web
+[server] npm notice run @party/server@0.1.0 dev
+[server] npm notice run tsx watch --env-file=../../.env src/main.ts
+[web] npm notice run @party/web@0.1.0 dev
+[web] npm notice run next dev
+[server] [server] listening on :4000 (development)
+[server] [server] socket origins: http://localhost:3000
+[web] ▲ Next.js 16.5.3 (Turbopack)
+[web] - Local:         http://localhost:3000
+[web] - Network:       http://192.168.1.6:3000
+[web] ✓ Ready in 715ms
+[web] ◇ injected env (6) from ..\..\.env // tip: ◈ secrets for agents [www.dotenvx.com]
+[web] ✓ Running next.config.ts took 61ms
+[web] - Cache Components enabled
+[web] - Partial Prefetching enabled
+[web] 
+[web]  GET / 200 in 624ms (next.js: 270ms, application-code: 354ms)
+[web] [?25h
+[web] npm error Lifecycle script `dev` failed with error:
+[web] npm error code 4294967295
+[web] npm error path D:\boardgame_npshy\apps\web
+[web] npm error workspace @party/web@0.1.0
+[web] npm error location D:\boardgame_npshy\apps\web
+[web] npm error command failed
+[web] npm error command C:\Windows\system32\cmd.exe /d /s /c next dev
+[web] npm run dev:web exited with code 4294967295

@@ -14,7 +14,7 @@
     "db:seed": "tsx --env-file=../../.env prisma/seed.ts",
     "db:studio": "prisma studio",
     "bots": "tsx --env-file=../../.env scripts/bots.ts",
-    "proxy": "tsx --env-file=../../.env scripts/proxy.ts"
+    "proxy": "tsx scripts/proxy.ts"
   },
   "dependencies": {
     "@party/shared": "*",

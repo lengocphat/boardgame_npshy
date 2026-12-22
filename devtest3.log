@@ -1,0 +1,53 @@
+npm notice run party-boardgame@0.1.0 dev:online
+npm notice run concurrently -n server,web,proxy -c cyan,magenta,yellow "npm:dev:server" "npm:dev:web" "npm:proxy"
+[server] npm notice run party-boardgame@0.1.0 dev:server
+[server] npm notice run npm run dev --workspace=@party/server
+[web] npm notice run party-boardgame@0.1.0 dev:web
+[web] npm notice run npm run dev --workspace=@party/web
+[proxy] npm notice run party-boardgame@0.1.0 proxy
+[proxy] npm notice run npm run proxy --workspace=@party/server
+[server] npm notice run @party/server@0.1.0 dev
+[server] npm notice run tsx watch --env-file=../../.env src/main.ts
+[web] npm notice run @party/web@0.1.0 dev
+[web] npm notice run next dev
+[proxy] npm notice run @party/server@0.1.0 proxy
+[proxy] npm notice run tsx --env-file=../../.env scripts/proxy.ts
+[proxy] D:\boardgame_npshy\apps\server\scripts\proxy.ts:29
+[proxy]   throw new Error(`Proxy would forward to itself on :${PORT}. Set GAME_SERVER_PORT/WEB_PORT.`);
+[proxy]         ^
+[proxy] 
+[proxy] Error: Proxy would forward to itself on :4000. Set GAME_SERVER_PORT/WEB_PORT.
+[proxy]     at <anonymous> (D:\boardgame_npshy\apps\server\scripts\proxy.ts:29:9)
+[proxy]     at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+[proxy]     at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+[proxy]     at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+[proxy] 
+[proxy] Node.js v22.24.0
+[proxy] npm error Lifecycle script `proxy` failed with error:
+[proxy] npm error code 1
+[proxy] npm error path D:\boardgame_npshy\apps\server
+[proxy] npm error workspace @party/server@0.1.0
+[proxy] npm error location D:\boardgame_npshy\apps\server
+[proxy] npm error command failed
+[proxy] npm error command C:\Windows\system32\cmd.exe /d /s /c tsx --env-file=../../.env scripts/proxy.ts
+[proxy] npm run proxy exited with code 1
+[server] [server] listening on :4000 (development)
+[server] [server] socket origins: http://localhost:3000
+[web] ▲ Next.js 16.5.3 (Turbopack)
+[web] - Local:         http://localhost:3000
+[web] - Network:       http://192.168.1.6:3000
+[web] ✓ Ready in 724ms
+[web] ◇ injected env (6) from ..\..\.env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+[web] ✓ Running next.config.ts took 57ms
+[web] - Cache Components enabled
+[web] - Partial Prefetching enabled
+[web] 
+[web] [?25h
+[web] npm error Lifecycle script `dev` failed with error:
+[web] npm error code 4294967295
+[web] npm error path D:\boardgame_npshy\apps\web
+[web] npm error workspace @party/web@0.1.0
+[web] npm error location D:\boardgame_npshy\apps\web
+[web] npm error command failed
+[web] npm error command C:\Windows\system32\cmd.exe /d /s /c next dev
+[web] npm run dev:web exited with code 4294967295

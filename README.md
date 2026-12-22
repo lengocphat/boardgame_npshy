@@ -54,12 +54,12 @@ Schema: `apps/server/prisma/schema.prisma`.
 
 | | |
 | --- | --- |
-| `npm run dev` | web + server together |
-| `npm run dev:web` / `dev:server` | one at a time |
+| `npm run dev` | web + server together (what you want day to day) |
+| `npm run dev:online` | web + server + proxy, for tunnelling |
+| `npm run dev:web` / `dev:server` / `proxy` | one at a time |
 | `npm run db:migrate` | create/apply migrations |
 | `npm run db:seed` | load word pairs (idempotent) |
 | `npm run db:studio` | browse the database |
-| `npm run proxy` | serve web + server on one port (for tunnelling) |
 | `npm run bots -- CODE n` | add n socket clients to a room, to test solo |
 | `npm run typecheck` | all workspaces |
 | `npm run lint` | all workspaces |

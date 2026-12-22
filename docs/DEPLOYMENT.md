@@ -45,8 +45,7 @@ random `*.trycloudflare.com` hostname to one local port — so first put the who
 app behind one port:
 
 ```bash
-npm run dev          # web :3000, server :4000
-npm run proxy        # one entry point on :8080
+npm run dev:online   # web :3000, server :4000, proxy :8080
 ```
 
 `npm run proxy` routes `/socket.io`, `/api` and `/health` to the game server and
@@ -214,7 +213,7 @@ not a backup.
 | `POSTGRES_PASSWORD` | compose | Required on the VPS. |
 | `PUBLIC_URL` | compose | Your public hostname. |
 | `PROXY_PORT` | proxy | Port `npm run proxy` listens on (default 8080). |
-| `WEB_PORT` / `GAME_SERVER_PORT` | proxy | Upstreams the proxy forwards to (3000 / 4000). |
+| `WEB_PORT` / `GAME_SERVER_PORT` | proxy | Upstreams the proxy forwards to (3000 / 4000). The proxy deliberately ignores the app's `.env`, so `PORT` there does not affect it. |
 
 Never commit `.env`. `.env.example` is the committed template and must only ever
 contain placeholders.

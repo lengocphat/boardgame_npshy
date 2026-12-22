@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=@party/server & npm run dev --workspace=@party/web",
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
     "dev:web": "npm run dev --workspace=@party/web",
     "dev:server": "npm run dev --workspace=@party/server",
     "build": "npm run build --workspaces --if-present",
@@ -18,7 +18,8 @@
     "db:seed": "npm run db:seed --workspace=@party/server",
     "db:studio": "npm run db:studio --workspace=@party/server",
     "bots": "npm run bots --workspace=@party/server --",
-    "proxy": "npm run proxy --workspace=@party/server"
+    "proxy": "npm run proxy --workspace=@party/server",
+    "dev:online": "concurrently -n server,web,proxy -c cyan,magenta,yellow \"npm:dev:server\" \"npm:dev:web\" \"npm:proxy\""
   },
   "engines": {
     "node": ">=20"
@@ -28,5 +29,8 @@
     "esbuild@0.28.2": true,
     "prisma@7.10.1": true,
     "@prisma/engines@7.10.1": true
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }

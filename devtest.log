@@ -1,0 +1,6 @@
+npm notice run party-boardgame@0.1.0 dev
+npm notice run npm run dev --workspace=@party/server & npm run dev --workspace=@party/web
+npm notice run @party/server@0.1.0 dev
+npm notice run tsx watch --env-file=../../.env src/main.ts
+[server] listening on :4000 (development)
+[server] socket origins: http://localhost:3000
