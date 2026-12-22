@@ -1,0 +1,164 @@
+import { z } from 'zod';
+
+/**
+ * The wire contract between web and server. Both sides import these types and
+ * schemas so a payload cannot drift out of sync, and the server re-validates
+ * every inbound payload with the same schema the client used to build it.
+ *
+ * Nothing in the server -> client payloads here may carry a role or a secret
+ * word. Those travel only on `game:secret`, which is emitted to a single
+ * player's private socket room — never to a game room.
+ */
+
+// --------------------------------------------------------------- primitives
+
+export const nicknameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Tên phải có ít nhất 2 ký tự.')
+  .max(20, 'Tên tối đa 20 ký tự.');
+
+export const avatarSchema = z.string().min(1).max(16);
+
+/** Join codes are 5 characters from an unambiguous alphabet (no I, O, 0, 1). */
+export const roomCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-HJ-NP-Z2-9]{5}$/, 'Mã phòng gồm 5 ký tự.');
+
+export const uuidSchema = z.uuid();
+
+// ------------------------------------------------------------- public views
+
+export type RoomStatus = 'LOBBY' | 'IN_GAME' | 'CLOSED';
+
+export interface RoomPlayerView {
+  playerId: string;
+  nickname: string;
+  avatar: string;
+  isReady: boolean;
+  /** Derived from the heartbeat, so clients do not each pick their own cutoff. */
+  isOnline: boolean;
+  joinedAt: string;
+}
+
+export interface RoomView {
+  id: string;
+  code: string;
+  gameId: string;
+  hostId: string;
+  status: RoomStatus;
+  settings: Record<string, unknown>;
+  players: RoomPlayerView[];
+  maxPlayers: number;
+  /** Null until a game starts; carries only public state. */
+  session: { id: string; phase: string; round: number; publicState: unknown } | null;
+}
+
+export interface SessionView {
+  playerId: string;
+  nickname: string;
+  avatar: string;
+}
+
+// ------------------------------------------------------- client -> server
+
+export const createRoomSchema = z.object({ gameId: z.string().min(1).max(32) });
+export const joinRoomSchema = z.object({ code: roomCodeSchema });
+export const readySchema = z.object({ ready: z.boolean() });
+export const kickSchema = z.object({ targetId: uuidSchema });
+export const settingsSchema = z.object({ settings: z.record(z.string(), z.unknown()) });
+
+export type CreateRoomPayload = z.infer<typeof createRoomSchema>;
+export type JoinRoomPayload = z.infer<typeof joinRoomSchema>;
+export type ReadyPayload = z.infer<typeof readySchema>;
+export type KickPayload = z.infer<typeof kickSchema>;
+export type SettingsPayload = z.infer<typeof settingsSchema>;
+
+/**
+ * Every client->server event answers through a callback rather than a reply
+ * event, so the caller can show an error next to the control that caused it.
+ */
+export type Ack<T = void> = (result: AckResult<T>) => void;
+
+export type AckResult<T = void> =
+  | ({ ok: true } & (T extends void ? { data?: undefined } : { data: T }))
+  | { ok: false; error: string };
+
+export const clueSchema = z.object({
+  text: z.string().trim().min(1, 'Hãy nhập gợi ý.').max(60, 'Gợi ý tối đa 60 ký tự.'),
+});
+export const voteSchema = z.object({ targetId: uuidSchema });
+export const guessSchema = z.object({
+  guess: z.string().trim().min(1, 'Hãy nhập từ bạn đoán.').max(64),
+});
+
+export type CluePayload = z.infer<typeof clueSchema>;
+export type VotePayload = z.infer<typeof voteSchema>;
+export type GuessPayload = z.infer<typeof guessSchema>;
+
+/**
+ * A player's own role and word. Emitted only to `playerChannel(playerId)`.
+ * If this shape ever appears in a room-wide broadcast, that is a bug.
+ */
+export interface SecretView {
+  sessionId: string;
+  role: 'CIVILIAN' | 'UNDERCOVER' | 'MR_WHITE';
+  /** Null for Mr. White, who is given no word. */
+  word: string | null;
+}
+
+export interface ClientToServerEvents {
+  /**
+   * Who the server authenticated this socket as.
+   *
+   * A request rather than a fire-once event on connect: a component that mounts
+   * after the handshake would never see the event, and would wait forever for
+   * an identity it already had.
+   */
+  'session:whoami': (payload: Record<string, never>, ack: Ack<SessionView>) => void;
+  'game:start': (payload: Record<string, never>, ack: Ack<{ sessionId: string }>) => void;
+  /** Acknowledges having seen your own role; the game waits for everyone. */
+  'game:reveal-confirm': (payload: Record<string, never>, ack: Ack) => void;
+  'game:clue': (payload: CluePayload, ack: Ack) => void;
+  'game:vote': (payload: VotePayload, ack: Ack) => void;
+  'game:guess': (payload: GuessPayload, ack: Ack) => void;
+  /** Reports an expired deadline. The server re-checks against its own clock. */
+  'game:advance': (payload: Record<string, never>, ack: Ack) => void;
+  /** Host ends discussion early, or moves past an untimed phase. */
+  'game:next': (payload: Record<string, never>, ack: Ack) => void;
+  /** Re-requests your own secret, e.g. after a reconnect. */
+  'game:resend-secret': (payload: Record<string, never>, ack: Ack) => void;
+  'room:create': (payload: CreateRoomPayload, ack: Ack<{ roomId: string; code: string }>) => void;
+  'room:join': (payload: JoinRoomPayload, ack: Ack<{ roomId: string }>) => void;
+  /** Subscribes this socket to a room it is already a member of. */
+  'room:watch': (payload: { roomId: string }, ack: Ack<RoomView>) => void;
+  'room:ready': (payload: ReadyPayload, ack: Ack) => void;
+  'room:kick': (payload: KickPayload, ack: Ack) => void;
+  'room:settings': (payload: SettingsPayload, ack: Ack) => void;
+  'room:leave': (payload: Record<string, never>, ack: Ack) => void;
+}
+
+export interface ServerToClientEvents {
+  /** Full public room state. Broadcast after every accepted mutation. */
+  'room:state': (room: RoomView) => void;
+  /** Your own role and word. Sent to one player, never to a room. */
+  'game:secret': (secret: SecretView) => void;
+  /** The room is gone (host closed it, or it expired). */
+  'room:closed': (payload: { reason: string }) => void;
+  /** You were removed; the client should navigate away. */
+  'room:kicked': () => void;
+}
+
+/** Private socket room a player's own secrets are delivered to. */
+export function playerChannel(playerId: string): string {
+  return `player:${playerId}`;
+}
+
+export function roomChannel(roomId: string): string {
+  return `room:${roomId}`;
+}
+
+/** A player is treated as disconnected once their heartbeat is this stale. */
+export const OFFLINE_AFTER_MS = 45_000;

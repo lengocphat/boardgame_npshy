@@ -1,0 +1,31 @@
+{
+  "name": "party-boardgame",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@party/server & npm run dev --workspace=@party/web",
+    "dev:web": "npm run dev --workspace=@party/web",
+    "dev:server": "npm run dev --workspace=@party/server",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "db:migrate": "npm run db:migrate --workspace=@party/server",
+    "db:seed": "npm run db:seed --workspace=@party/server",
+    "db:studio": "npm run db:studio --workspace=@party/server",
+    "bots": "npm run bots --workspace=@party/server --"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
+  }
+}

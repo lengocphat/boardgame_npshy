@@ -1,0 +1,247 @@
+'use client';
+
+import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Check, Copy, Crown, Link2, LogOut, Play, Settings2, UserX } from 'lucide-react';
+import { getGame, type RoomView } from '@party/shared';
+
+interface LobbyProps {
+  room: RoomView;
+  youId: string;
+  onSend: (event: 'room:ready' | 'room:kick' | 'room:settings' | 'room:leave' | 'game:start', payload?: unknown) => void;
+}
+
+export function Lobby({ room, youId, onSend }: LobbyProps) {
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+
+  const game = getGame(room.gameId);
+  const isHost = room.hostId === youId;
+  const me = room.players.find((p) => p.playerId === youId);
+  const settings = room.settings as { undercovers?: number; mrWhites?: number };
+  const inviteUrl = `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/join/${room.code}`;
+
+  const minPlayers = game?.meta.minPlayers ?? 3;
+  const enoughPlayers = room.players.length >= minPlayers;
+
+  async function copy(kind: 'code' | 'link', value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(kind);
+      setTimeout(() => setCopied(null), 1600);
+    } catch {
+      // Clipboard needs a secure context; the code is on screen regardless.
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-2xl px-5 py-8">
+      <header className="glass mb-5 rounded-3xl p-6 text-center">
+        <p className="text-sm text-white/55">{game?.meta.name ?? room.gameId}</p>
+        <button
+          type="button"
+          onClick={() => copy('code', room.code)}
+          aria-label={`Sao chép mã phòng ${room.code}`}
+          className="mx-auto mt-1 flex items-center gap-3 rounded-2xl px-4 py-2 transition hover:bg-white/5"
+        >
+          <span className="text-gradient font-mono text-5xl font-black tracking-[0.25em]">
+            {room.code}
+          </span>
+          {copied === 'code' ? (
+            <Check size={20} className="text-emerald-400" aria-hidden />
+          ) : (
+            <Copy size={20} className="text-white/45" aria-hidden />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => copy('link', inviteUrl)}
+          className="mx-auto mt-3 flex items-center gap-2 rounded-xl bg-white/5 px-4 py-2 text-sm text-white/70 transition hover:bg-white/10"
+        >
+          {copied === 'link' ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}
+          {copied === 'link' ? 'Đã sao chép link mời' : 'Sao chép link mời'}
+        </button>
+      </header>
+
+      <section className="glass mb-5 rounded-3xl p-5">
+        <div className="mb-4 flex items-baseline justify-between">
+          <h2 className="text-lg font-bold">
+            Người chơi{' '}
+            <span className="text-white/50">
+              {room.players.length}/{room.maxPlayers}
+            </span>
+          </h2>
+          <span className="text-sm text-white/50">
+            {room.players.filter((p) => p.isReady).length} sẵn sàng
+          </span>
+        </div>
+
+        <ul className="flex flex-col gap-2">
+          <AnimatePresence initial={false}>
+            {room.players.map((player) => (
+              <motion.li
+                key={player.playerId}
+                layout
+                initial={{ opacity: 0, x: -16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 16 }}
+                transition={{ duration: 0.22 }}
+                className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-3"
+              >
+                <span className="relative text-2xl" aria-hidden>
+                  {player.avatar}
+                  <span
+                    className={`border-ink-800 absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 ${
+                      player.isOnline ? 'bg-emerald-400' : 'bg-white/30'
+                    }`}
+                  />
+                </span>
+
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="truncate font-semibold">{player.nickname}</span>
+                  {player.playerId === room.hostId && (
+                    <Crown size={14} className="shrink-0 text-amber-300" aria-label="Chủ phòng" />
+                  )}
+                  {!player.isOnline && <span className="text-xs text-white/40">(mất kết nối)</span>}
+                </span>
+
+                {player.isReady && (
+                  <span className="rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                    Sẵn sàng
+                  </span>
+                )}
+
+                {isHost && player.playerId !== youId && (
+                  <button
+                    type="button"
+                    aria-label={`Mời ${player.nickname} rời phòng`}
+                    onClick={() => onSend('room:kick', { targetId: player.playerId })}
+                    className="rounded-lg p-1.5 text-white/40 transition hover:bg-red-500/20 hover:text-red-300"
+                  >
+                    <UserX size={16} aria-hidden />
+                  </button>
+                )}
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      </section>
+
+      {isHost && (
+        <section className="glass mb-5 rounded-3xl p-5">
+          <button
+            type="button"
+            onClick={() => setShowSettings((open) => !open)}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <span className="flex items-center gap-2 font-bold">
+              <Settings2 size={18} aria-hidden />
+              Cài đặt
+            </span>
+            <span className="text-sm text-white/50">
+              {settings.undercovers ?? 0} Undercover · {settings.mrWhites ?? 0} Mr. White
+            </span>
+          </button>
+
+          <AnimatePresence>
+            {showSettings && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden"
+              >
+                <div className="mt-4 grid grid-cols-2 gap-4">
+                  <Counter
+                    label="Undercover"
+                    value={settings.undercovers ?? 0}
+                    onChange={(value) => onSend('room:settings', { settings: { undercovers: value } })}
+                  />
+                  <Counter
+                    label="Mr. White"
+                    value={settings.mrWhites ?? 0}
+                    onChange={(value) => onSend('room:settings', { settings: { mrWhites: value } })}
+                  />
+                </div>
+                <p className="mt-3 text-xs text-white/45">
+                  Số dân thường phải nhiều hơn tổng số Undercover và Mr. White.
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
+      )}
+
+      <div className="flex gap-3">
+        <button
+          type="button"
+          onClick={() => onSend('room:ready', { ready: !me?.isReady })}
+          className={`flex-1 rounded-2xl py-4 font-bold transition active:scale-[0.98] ${
+            me?.isReady
+              ? 'glass text-white/80 hover:bg-white/10'
+              : 'from-neon-purple to-neon-pink bg-linear-to-r hover:brightness-115'
+          }`}
+        >
+          {me?.isReady ? 'Huỷ sẵn sàng' : 'Sẵn sàng'}
+        </button>
+
+        <button
+          type="button"
+          aria-label="Rời phòng"
+          onClick={() => onSend('room:leave')}
+          className="glass rounded-2xl px-5 text-white/70 transition hover:bg-red-500/20 hover:text-red-200"
+        >
+          <LogOut size={20} aria-hidden />
+        </button>
+      </div>
+
+      {isHost && (
+        <button
+          type="button"
+          disabled={!enoughPlayers}
+          onClick={() => onSend('game:start')}
+          className="from-neon-cyan to-neon-blue mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r py-4 text-lg font-black transition enabled:hover:brightness-115 enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-none disabled:bg-white/5 disabled:text-white/35"
+        >
+          <Play size={20} aria-hidden />
+          {enoughPlayers ? 'Bắt đầu' : `Cần ít nhất ${minPlayers} người`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Counter({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div>
+      <p className="mb-1.5 text-sm text-white/70">{label}</p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`Giảm ${label}`}
+          onClick={() => onChange(Math.max(0, value - 1))}
+          className="size-9 rounded-lg bg-white/5 text-lg transition hover:bg-white/10"
+        >
+          −
+        </button>
+        <span className="w-8 text-center font-mono text-xl font-bold">{value}</span>
+        <button
+          type="button"
+          aria-label={`Tăng ${label}`}
+          onClick={() => onChange(value + 1)}
+          className="size-9 rounded-lg bg-white/5 text-lg transition hover:bg-white/10"
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}

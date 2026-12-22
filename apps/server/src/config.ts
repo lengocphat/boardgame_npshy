@@ -1,0 +1,55 @@
+import { z } from 'zod';
+
+/**
+ * Every environment-specific value enters the process here and nowhere else.
+ * That is what makes the local -> VPS move a config change rather than a code
+ * change: no hostname, port, URL or credential is written in source.
+ */
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required (see .env.example)'),
+  /**
+   * Comma-separated origins allowed to open a Socket.IO connection. Behind the
+   * single-hostname tunnel this is just the public URL; in local development it
+   * is also http://localhost:3000.
+   */
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:3000')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    ),
+  /** Marks the session cookie Secure. Must be true behind HTTPS. */
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  /** Rooms stop accepting traffic and become eligible for cleanup after this. */
+  ROOM_TTL_HOURS: z.coerce.number().int().positive().default(12),
+  /**
+   * Session creations allowed per IP per minute. Deliberately generous: a group
+   * of friends on one home or mobile network shares a single source IP, so a
+   * tight limit locks out everyone after the first few join.
+   */
+  SESSION_RATE_LIMIT: z.coerce.number().int().positive().default(60),
+});
+
+export type Config = z.infer<typeof schema>;
+
+function load(): Config {
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `  ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('\n');
+    // Fail at boot rather than on the first request that needs the value.
+    throw new Error(`Invalid server environment:\n${issues}`);
+  }
+  return parsed.data;
+}
+
+export const config = load();

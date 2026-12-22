@@ -1,0 +1,256 @@
+// Party boardgame platform — PostgreSQL schema.
+//
+// Shape: an append-only action log (GameAction) alongside a materialized
+// snapshot (GameSession.publicState). The engine is a pure reducer, so the
+// snapshot is what it produces and the log is how we audit or replay. Restart
+// recovery is therefore one row read rather than a replay.
+//
+// Secrecy is enforced in application code, not by the database: see
+// docs/ARCHITECTURE.md. GamePrivateData and GameVote must only ever be read
+// through the repository functions that own them.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- identity
+
+/// A guest. No email, no password: the bearer token in an httpOnly cookie is
+/// the whole credential, and only its SHA-256 digest is stored.
+model Player {
+  id        String   @id @default(uuid()) @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  nickname  String   @db.VarChar(32)
+  avatar    String   @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  hostedRooms  Room[]            @relation("RoomHost")
+  roomSeats    RoomPlayer[]
+  gameSeats    GamePlayer[]
+  privateData  GamePrivateData[]
+  actions      GameAction[]
+  votesCast    GameVote[]        @relation("Voter")
+  votesAgainst GameVote[]        @relation("Target")
+  statistics   PlayerStatistics?
+
+  @@map("players")
+}
+
+// ------------------------------------------------------------------- rooms
+
+enum RoomStatus {
+  LOBBY
+  IN_GAME
+  CLOSED
+}
+
+model Room {
+  id        String     @id @default(uuid()) @db.Uuid
+  /// Shareable join code. Unguessable by design — it is the only thing
+  /// protecting a private room, so it is generated from a CSPRNG.
+  code      String     @unique @db.VarChar(8)
+  gameId    String     @map("game_id") @db.VarChar(32)
+  hostId    String     @map("host_id") @db.Uuid
+  settings  Json       @default("{}")
+  status    RoomStatus @default(LOBBY)
+  createdAt DateTime   @default(now()) @map("created_at")
+  expiresAt DateTime   @map("expires_at")
+
+  host     Player        @relation("RoomHost", fields: [hostId], references: [id])
+  players  RoomPlayer[]
+  sessions GameSession[]
+  results  GameResult[]
+
+  @@index([code])
+  @@index([expiresAt, status])
+  @@map("rooms")
+}
+
+/// A seat in a room. Leaving marks `leftAt` rather than deleting, so a player
+/// who reconnects keeps their place in a running game.
+model RoomPlayer {
+  roomId   String    @map("room_id") @db.Uuid
+  playerId String    @map("player_id") @db.Uuid
+  nickname String    @db.VarChar(32)
+  avatar   String    @db.VarChar(16)
+  isReady  Boolean   @default(false) @map("is_ready")
+  lastSeen DateTime  @default(now()) @map("last_seen")
+  joinedAt DateTime  @default(now()) @map("joined_at")
+  leftAt   DateTime? @map("left_at")
+  kicked   Boolean   @default(false)
+
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, playerId])
+  @@index([roomId])
+  @@map("room_players")
+}
+
+// ---------------------------------------------------------------- sessions
+
+model GameSession {
+  id      String @id @default(uuid()) @db.Uuid
+  roomId  String @map("room_id") @db.Uuid
+  gameId  String @map("game_id") @db.VarChar(32)
+  phase   String @db.VarChar(32)
+  round   Int    @default(0)
+  /// Materialized current state. Safe to broadcast verbatim: the engine builds
+  /// it to contain no roles, words or open votes.
+  publicState Json   @map("public_state")
+  /// Settings frozen at kickoff, so mid-game edits cannot change the rules.
+  settings    Json
+  startedAt   DateTime  @default(now()) @map("started_at")
+  endedAt     DateTime? @map("ended_at")
+
+  room        Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  players     GamePlayer[]
+  privateData GamePrivateData[]
+  actions     GameAction[]
+  votes       GameVote[]
+  result      GameResult?
+
+  @@index([roomId, startedAt])
+  @@map("game_sessions")
+}
+
+/// Public per-player facts for a session. Role lives in GamePrivateData, not
+/// here, so that joining this table can never leak it.
+model GamePlayer {
+  sessionId String  @map("session_id") @db.Uuid
+  playerId  String  @map("player_id") @db.Uuid
+  seatOrder Int     @map("seat_order")
+  isAlive   Boolean @default(true) @map("is_alive")
+  score     Int     @default(0)
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  player  Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, playerId])
+  @@map("game_players")
+}
+
+/// THE SECRET TABLE. One row per player per session, holding their role and
+/// word. Nothing may read another player's row: access goes through a single
+/// repository function keyed on (sessionId, playerId) of the authenticated
+/// caller, and secrets are delivered to that player's private socket room only.
+model GamePrivateData {
+  sessionId String  @map("session_id") @db.Uuid
+  playerId  String  @map("player_id") @db.Uuid
+  role      String  @db.VarChar(16)
+  /// Null for Mr. White, who is given no word at all.
+  word      String? @db.VarChar(64)
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  player  Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, playerId])
+  @@map("game_private_data")
+}
+
+/// Append-only audit log. Every accepted action lands here before the snapshot
+/// is written, in the same transaction.
+model GameAction {
+  id        BigInt   @id @default(autoincrement())
+  sessionId String   @map("session_id") @db.Uuid
+  playerId  String?  @map("player_id") @db.Uuid
+  round     Int
+  type      String   @db.VarChar(32)
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  player  Player?     @relation(fields: [playerId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId, id])
+  @@map("game_actions")
+}
+
+/// Ballots, kept out of publicState until counting closes.
+///
+/// The composite primary key is load-bearing: it makes a double submit or two
+/// simultaneous taps a database conflict instead of two counted votes. Do not
+/// replace it with an application-level check.
+model GameVote {
+  sessionId String   @map("session_id") @db.Uuid
+  round     Int
+  revote    Boolean  @default(false)
+  voterId   String   @map("voter_id") @db.Uuid
+  targetId  String   @map("target_id") @db.Uuid
+  castAt    DateTime @default(now()) @map("cast_at")
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  voter   Player      @relation("Voter", fields: [voterId], references: [id], onDelete: Cascade)
+  target  Player      @relation("Target", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, round, revote, voterId])
+  @@map("game_votes")
+}
+
+model GameResult {
+  sessionId String   @id @map("session_id") @db.Uuid
+  roomId    String   @map("room_id") @db.Uuid
+  /// Final roles, words, timeline, votes and scores — written only once the
+  /// session has ended, at which point none of it is secret any more.
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  room    Room        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+  @@map("game_results")
+}
+
+// ------------------------------------------------------------------- words
+
+model WordCategory {
+  id     String @id @db.VarChar(32)
+  nameEn String @map("name_en") @db.VarChar(64)
+  nameVi String @map("name_vi") @db.VarChar(64)
+
+  pairs WordPair[]
+
+  @@map("word_categories")
+}
+
+/// Civilian and undercover words are stored as a pair, which is exactly why
+/// this table is never exposed to clients: knowing the pairing lets an
+/// Undercover derive the civilian word from their own.
+model WordPair {
+  id         BigInt @id @default(autoincrement())
+  categoryId String @map("category_id") @db.VarChar(32)
+  lang       String @db.VarChar(5)
+  civilian   String @db.VarChar(64)
+  undercover String @db.VarChar(64)
+
+  category WordCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([lang, civilian, undercover])
+  @@index([lang, categoryId])
+  @@map("word_pairs")
+}
+
+// -------------------------------------------------------------- statistics
+
+model PlayerStatistics {
+  playerId         String   @id @map("player_id") @db.Uuid
+  gamesPlayed      Int      @default(0) @map("games_played")
+  wins             Int      @default(0)
+  losses           Int      @default(0)
+  totalPoints      Int      @default(0) @map("total_points")
+  asCivilian       Int      @default(0) @map("as_civilian")
+  asUndercover     Int      @default(0) @map("as_undercover")
+  asMrWhite        Int      @default(0) @map("as_mr_white")
+  mrWhiteGuessWins Int      @default(0) @map("mr_white_guess_wins")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@map("player_statistics")
+}

@@ -1,0 +1,82 @@
+# VPS deployment. Not used for local development — see docs/DEPLOYMENT.md.
+#
+# Locally the two apps run as plain Node processes against the PostgreSQL
+# already installed on the host; containerising that only adds a networking
+# problem to solve. This file is for the migration target.
+
+services:
+  postgres:
+    image: postgres:14-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-party}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-boardgame}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Deliberately not published to the host: only the server container needs
+    # it, and the brief says never expose PostgreSQL to the internet.
+    expose:
+      - '5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-party} -d ${POSTGRES_DB:-boardgame}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    build:
+      context: .
+      dockerfile: infra/server.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      # Compose service name, not localhost: inside the network this resolves
+      # to the database container.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-party}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-boardgame}?schema=public
+      CORS_ORIGINS: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+      COOKIE_SECURE: 'true'
+      ROOM_TTL_HOURS: ${ROOM_TTL_HOURS:-12}
+      SESSION_RATE_LIMIT: ${SESSION_RATE_LIMIT:-60}
+    expose:
+      - '4000'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/web.Dockerfile
+      args:
+        # Baked in at build time: Next inlines NEXT_PUBLIC_* into the bundle,
+        # so changing these needs a rebuild, not just a restart.
+        NEXT_PUBLIC_SERVER_URL: ${PUBLIC_URL}
+        NEXT_PUBLIC_SITE_URL: ${PUBLIC_URL}
+    restart: unless-stopped
+    depends_on:
+      - server
+    expose:
+      - '3000'
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+      - server
+    volumes:
+      - ./infra/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      # Bound to loopback only: cloudflared reaches it locally and nothing else
+      # should.
+      - '127.0.0.1:8080:8080'
+
+volumes:
+  pgdata:

@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+/*
+ * Dark neon party-game theme. The palette is committed to dark only — this is a
+ * game UI shown in dim rooms, not a document, so there is no light mode to
+ * maintain.
+ */
+@theme {
+  --color-ink-950: #07060f;
+  --color-ink-900: #0d0a1c;
+  --color-ink-800: #141029;
+  --color-ink-700: #1d1838;
+  --color-ink-600: #2a2350;
+
+  --color-neon-purple: #a855f7;
+  --color-neon-pink: #ec4899;
+  --color-neon-blue: #3b82f6;
+  --color-neon-cyan: #22d3ee;
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--color-ink-950);
+  color: #f4f2ff;
+  font-family: var(--font-sans), system-ui, sans-serif;
+  /* Stops iOS Safari from tinting the dark UI on orientation change. */
+  -webkit-text-size-adjust: 100%;
+}
+
+/*
+ * Slow-drifting background glows. Pure CSS so they cost nothing per frame in
+ * React and keep running during route transitions.
+ */
+.aurora::before,
+.aurora::after {
+  content: "";
+  position: fixed;
+  inset: -30%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40rem 40rem at 20% 25%, color-mix(in oklab, var(--color-neon-purple) 28%, transparent), transparent 70%),
+    radial-gradient(35rem 35rem at 80% 15%, color-mix(in oklab, var(--color-neon-blue) 22%, transparent), transparent 70%),
+    radial-gradient(30rem 30rem at 60% 85%, color-mix(in oklab, var(--color-neon-pink) 20%, transparent), transparent 70%);
+  animation: drift 24s ease-in-out infinite alternate;
+}
+
+.aurora::after {
+  animation-duration: 31s;
+  animation-direction: alternate-reverse;
+  opacity: 0.6;
+}
+
+@keyframes drift {
+  from { transform: translate3d(-3%, -2%, 0) scale(1); }
+  to   { transform: translate3d(3%, 4%, 0) scale(1.12); }
+}
+
+/* Frosted panel used for cards, sheets and the lobby roster. */
+@utility glass {
+  background: color-mix(in oklab, var(--color-ink-800) 72%, transparent);
+  border: 1px solid color-mix(in oklab, white 10%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+/* Readable gradient text that still shows up against the aurora. */
+@utility text-gradient {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-neon-cyan),
+    var(--color-neon-purple) 45%,
+    var(--color-neon-pink)
+  );
+  background-clip: text;
+  color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora::before,
+  .aurora::after {
+    animation: none;
+  }
+}

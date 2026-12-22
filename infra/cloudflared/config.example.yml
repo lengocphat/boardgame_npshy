@@ -1,0 +1,43 @@
+# Cloudflare Tunnel config. Copy to config.yml and fill in your own ids.
+#
+# Location: %USERPROFILE%\.cloudflared\config.yml on Windows,
+#           ~/.cloudflared/config.yml on Linux.
+#
+# Setup, once:
+#   cloudflared tunnel login
+#   cloudflared tunnel create party-boardgame
+#   cloudflared tunnel route dns party-boardgame game.example.com
+#   cloudflared tunnel run party-boardgame
+
+tunnel: REPLACE_WITH_TUNNEL_ID
+credentials-file: C:\Users\YOU\.cloudflared\REPLACE_WITH_TUNNEL_ID.json
+
+ingress:
+  # Single hostname, single upstream: Nginx does the path routing so the
+  # browser only ever sees one origin and the session cookie travels with the
+  # WebSocket handshake.
+  - hostname: game.example.com
+    service: http://localhost:8080
+    originRequest:
+      # The game holds idle WebSockets between player actions; the default
+      # timeouts would close them mid-discussion.
+      connectTimeout: 30s
+      tcpKeepAlive: 30s
+      noHappyEyeballs: false
+
+  - service: http_status:404
+
+# ---------------------------------------------------------------------------
+# Running WITHOUT Nginx
+#
+# cloudflared can path-route on its own, which is enough for local play and one
+# less process to run. Nginx earns its place on a VPS, where it also terminates
+# TLS for non-tunnel traffic and serves as a single place for rate limits.
+#
+# ingress:
+#   - hostname: game.example.com
+#     path: ^/(socket\.io|api|health)/?
+#     service: http://localhost:4000
+#   - hostname: game.example.com
+#     service: http://localhost:3000
+#   - service: http_status:404
