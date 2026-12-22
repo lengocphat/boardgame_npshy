@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Hourglass, Send, Skull, Vote } from 'lucide-react';
-import type { MrWhiteState, RoomView } from '@party/shared';
+import { Eye, EyeOff, Hourglass, Send, Skull, Vote } from 'lucide-react';
+import type { MrWhiteState, RoomView, SecretView } from '@party/shared';
 import { useCountdown } from '@/hooks/use-room';
 
 type Send = (event: 'game:clue' | 'game:vote' | 'game:guess' | 'game:advance' | 'game:next', payload?: unknown) => void;
@@ -13,6 +13,45 @@ interface PlayProps {
   state: MrWhiteState;
   youId: string;
   onSend: Send;
+}
+
+/**
+ * Lets a player check their own word mid-game without asking anyone.
+ *
+ * Collapsed by default and mounted only while open, for the same reason the
+ * role card is: `backface-visibility` or `hidden` would leave the word in the
+ * DOM for a screen reader, and a phone held at a table is glanced at.
+ */
+function PeekWord({ secret }: { secret: SecretView | null }) {
+  const [open, setOpen] = useState(false);
+  if (!secret) return null;
+
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((shown) => !shown)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded-xl bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/60 transition hover:bg-white/10 hover:text-white/85"
+      >
+        {open ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
+        {open ? 'Ẩn từ của tôi' : 'Xem lại từ của tôi'}
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.p
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="from-neon-purple to-neon-pink overflow-hidden rounded-xl bg-linear-to-r px-5 py-2 text-lg font-black"
+          >
+            {secret.word ?? 'Bạn không có từ nào'}
+          </motion.p>
+        )}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 function nameOf(room: RoomView, playerId: string): string {
@@ -96,7 +135,7 @@ function Clues({ room, state }: { room: RoomView; state: MrWhiteState }) {
   );
 }
 
-export function Play({ room, state, youId, onSend }: PlayProps) {
+export function Play({ room, state, youId, onSend, secret }: PlayProps & { secret: SecretView | null }) {
   const isHost = room.hostId === youId;
   const alive = state.alive.includes(youId);
 
@@ -107,6 +146,8 @@ export function Play({ room, state, youId, onSend }: PlayProps) {
         <h2 className="text-2xl font-black">{PHASE_TITLE[state.phase] ?? state.phase}</h2>
         <Timer state={state} onSend={onSend} />
       </header>
+
+      <PeekWord secret={secret} />
 
       {state.phase === 'DESCRIPTION' && (
         <Description room={room} state={state} youId={youId} onSend={onSend} />

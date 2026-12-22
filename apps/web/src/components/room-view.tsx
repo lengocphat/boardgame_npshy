@@ -136,7 +136,7 @@ export function RoomView({ roomId }: { roomId: string }) {
           )}
 
           {state && phase && !['ROLE_REVEAL', 'GAME_OVER'].includes(phase) && (
-            <Play room={room} state={state} youId={youId} onSend={act} />
+            <Play room={room} state={state} youId={youId} onSend={act} secret={secret} />
           )}
         </motion.div>
       </AnimatePresence>

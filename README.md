@@ -49,6 +49,9 @@ action is validated, authorised and persisted before anything is broadcast.
 
 Architecture and the rules that keep it honest: [CLAUDE.md](CLAUDE.md).
 Schema: `apps/server/prisma/schema.prisma`.
+Word pairs: `apps/server/prisma/word-pairs.ts` — 100 Vietnamese pairs per
+category across 8 categories, plus a smaller English set. The host picks which
+categories are in play from the lobby settings.
 
 ## Commands
 
@@ -59,12 +62,12 @@ Schema: `apps/server/prisma/schema.prisma`.
 | `npm run build && npm run start:online` | same, production mode — faster for guests |
 | `npm run dev:web` / `dev:server` / `proxy` | one at a time |
 | `npm run db:migrate` | create/apply migrations |
-| `npm run db:seed` | load word pairs (idempotent) |
+| `npm run db:seed` | load word pairs (idempotent, fails on duplicates) |
 | `npm run db:studio` | browse the database |
 | `npm run bots -- CODE n` | add n socket clients to a room, to test solo |
 | `npm run typecheck` | all workspaces |
 | `npm run lint` | all workspaces |
-| `npm test` | 41 engine, 48 server, 6 web |
+| `npm test` | 41 engine, 54 server, 19 web |
 
 `npm test` talks to the database in `DATABASE_URL` and cleans up after itself.
 
@@ -76,8 +79,51 @@ migration, game start, private role delivery, clues, voting, elimination,
 Golden Guess, win conditions, scoring, results, and statistics.
 
 Voice chat is peer-to-peer over WebRTC — audio never touches the server. It is
-opt-in per player and needs HTTPS; see the voice section of
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the TURN caveat.
+opt-in per player and needs HTTPS.
+
+**Voice does not work for everyone yet: no TURN relay is configured.** Players
+on networks that allow a direct connection hear each other; players behind
+symmetric NAT or carrier-grade NAT (common on Vietnamese mobile) do not. The
+voice bar reports which case it is — see below.
+
+### Turning TURN on later
+
+The server side is already written and tested; it needs two values and a
+restart. Cloudflare Realtime is free to 1,000 GB/month, roughly 3,500 hours of
+five-player voice, so a group of friends will not reach the paid tier.
+
+1. [dash.cloudflare.com](https://dash.cloudflare.com) → **Realtime** → **TURN**
+   → create a TURN key.
+2. Put the two values in `.env`:
+   ```bash
+   CLOUDFLARE_TURN_KEY_ID=<Turn Token ID>
+   CLOUDFLARE_TURN_API_TOKEN=<API token>
+   ```
+3. Restart the server. `GET /api/ice` should then report
+   `"provider":"cloudflare"` instead of `"none"`.
+
+Cloudflare needs no VPS and works from behind the tunnel: the browser connects
+*out* to Cloudflare rather than anything connecting *in* to your machine. Its
+relay also offers port 443 over UDP and TLS, which gets through firewalls that
+block the usual 3478.
+
+Self-hosting coturn instead is documented in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), but it needs a public IP, so it cannot
+sit behind the tunnel.
+
+### Reading the voice diagnostics
+
+Press **Chi tiết** on the voice bar during a game. It reports the cause rather
+than guessing:
+
+| Message | Meaning |
+| --- | --- |
+| *không nhận được tín hiệu từ máy kia* | Signalling failed — an app bug. TURN would not help. |
+| *Mạng chặn STUN* | No public address could be found. TURN fixes it. |
+| *NAT đối xứng* | Both sides have public addresses but cannot connect directly. TURN fixes it. |
+
+The banner also says whether a relay is configured at all, so "switch TURN on"
+and "TURN is on but failing" do not look alike.
 
 Not built: sound effects, moderator mode, Pass & Play, leaderboard UI, and
 individual scoring mode. See the end of [CLAUDE.md](CLAUDE.md).

@@ -4,6 +4,15 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, Copy, Crown, Link2, LogOut, Play, Settings2, UserX } from 'lucide-react';
 import { getGame, type RoomView } from '@party/shared';
+import { apiGet } from '@/lib/socket';
+
+interface Category {
+  id: string;
+  nameVi: string;
+  nameEn: string;
+  /** Pairs available per language, so an empty category is visible up front. */
+  counts: Record<string, number>;
+}
 
 interface LobbyProps {
   room: RoomView;
@@ -14,6 +23,7 @@ interface LobbyProps {
 export function Lobby({ room, youId, onSend }: LobbyProps) {
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [categories, setCategories] = useState<Category[] | null>(null);
 
   const game = getGame(room.gameId);
   const isHost = room.hostId === youId;
@@ -24,7 +34,40 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
     descriptionSeconds?: number;
     discussionSeconds?: number;
     votingSeconds?: number;
+    categories?: string[];
+    lang?: string;
   };
+  const lang = settings.lang ?? 'vi';
+  // Empty means "all", which is how the server reads it when picking a pair.
+  const chosen = settings.categories ?? [];
+
+  /**
+   * Loaded when the panel opens rather than on mount: a fetch in an effect body
+   * trips React's setState-in-effect rule, and nobody needs this list until the
+   * host actually looks at it.
+   */
+  async function openSettings() {
+    const opening = !showSettings;
+    setShowSettings(opening);
+    if (!opening || categories) return;
+    try {
+      const body = await apiGet<{ categories: Category[] }>('/api/categories');
+      setCategories(body.categories);
+    } catch {
+      // The rest of the panel still works; categories simply stay hidden.
+    }
+  }
+
+  function toggleCategory(id: string) {
+    const all = (categories ?? []).map((c) => c.id);
+    const current = chosen.length === 0 ? all : chosen;
+    const next = current.includes(id) ? current.filter((c) => c !== id) : [...current, id];
+
+    // Refuse to clear the last one: an empty list means "all" to the server, so
+    // unchecking everything would silently re-enable everything.
+    if (next.length === 0) return;
+    onSend('room:settings', { settings: { categories: next.length === all.length ? [] : next } });
+  }
   // Built from the live origin inside the click handler, not from an env var:
   // a tunnel hands out a different hostname on every run, and reading
   // `location` during render would break prerendering.
@@ -141,7 +184,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
         <section className="glass mb-5 rounded-3xl p-5">
           <button
             type="button"
-            onClick={() => setShowSettings((open) => !open)}
+            onClick={openSettings}
             className="flex w-full items-center justify-between text-left"
           >
             <span className="flex items-center gap-2 font-bold">
@@ -203,6 +246,41 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                   <p className="text-xs text-white/45">
                     Từ 10 đến 600 giây, hoặc 0 để tắt đồng hồ (chủ phòng tự bấm tiếp).
                   </p>
+                </div>
+
+                <div className="mt-5 border-t border-white/10 pt-4">
+                  <p className="mb-2 text-sm font-medium text-white/70">
+                    Thể loại từ{' '}
+                    <span className="text-white/45">
+                      {chosen.length === 0 ? '(tất cả)' : `(${chosen.length} đã chọn)`}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {(categories ?? []).map((category) => {
+                      const on = chosen.length === 0 || chosen.includes(category.id);
+                      const available = category.counts[lang] ?? 0;
+                      return (
+                        <button
+                          key={category.id}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={available === 0}
+                          onClick={() => toggleCategory(category.id)}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                            on
+                              ? 'bg-neon-purple/30 ring-neon-purple text-white ring-1'
+                              : 'bg-white/5 text-white/50 hover:bg-white/10'
+                          } disabled:cursor-not-allowed disabled:opacity-30`}
+                        >
+                          {category.nameVi}
+                          <span className="ml-1.5 font-mono text-[10px] opacity-60">{available}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {categories === null && (
+                    <p className="text-xs text-white/40">Đang tải thể loại…</p>
+                  )}
                 </div>
               </motion.div>
             )}

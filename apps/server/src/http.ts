@@ -11,7 +11,7 @@ import {
   playerFromToken,
   tokenFromCookieHeader,
 } from './auth';
-import { pingDatabase } from './db';
+import { db, pingDatabase } from './db';
 import { iceServersFor, turnProvider } from './ice';
 
 const sessionSchema = z.object({ nickname: nicknameSchema, avatar: avatarSchema });
@@ -107,6 +107,39 @@ export function createHttpApp() {
       turn: provider !== 'none',
       // Named so a failing player can be told which relay was even in play.
       provider,
+    });
+  });
+
+  /**
+   * Word categories the host can pick from, with how many pairs each holds.
+   *
+   * Only names and counts — never the pairs themselves, since the civilian and
+   * undercover words are stored together and knowing the pairing would let an
+   * Undercover derive the other word.
+   */
+  app.get('/api/categories', async (request, response) => {
+    const player = await playerFromToken(tokenFromCookieHeader(request.headers.cookie));
+    if (!player) {
+      response.status(401).json({ error: 'Chưa có phiên chơi.' });
+      return;
+    }
+
+    const [categories, counts] = await Promise.all([
+      db.wordCategory.findMany({ orderBy: { id: 'asc' } }),
+      db.wordPair.groupBy({ by: ['categoryId', 'lang'], _count: { _all: true } }),
+    ]);
+
+    response.json({
+      categories: categories.map((category) => ({
+        id: category.id,
+        nameVi: category.nameVi,
+        nameEn: category.nameEn,
+        counts: Object.fromEntries(
+          counts
+            .filter((row) => row.categoryId === category.id)
+            .map((row) => [row.lang, row._count._all]),
+        ) as Record<string, number>,
+      })),
     });
   });
 
