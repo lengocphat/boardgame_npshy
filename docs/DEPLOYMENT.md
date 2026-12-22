@@ -71,6 +71,41 @@ cloudflared prints a URL like `https://tasty-pink-horse.trycloudflare.com`. Send
 that to your friends. Invite links follow whatever hostname the page is on, so
 nothing needs reconfiguring when the URL changes.
 
+### Faster: serve a production build instead
+
+`next dev` over a tunnel is slow and recompiles on every request. For an evening
+of play, build once:
+
+```bash
+npm run build
+npm run start:online     # server + web + proxy, production mode
+```
+
+This also sidesteps the dev-origin check described below.
+
+### "malformed HTTP response \"Unauthorized\""
+
+If cloudflared floods with this on `/_next/hmr`:
+
+```
+ERR Unable to reach the origin service ... malformed HTTP response "Unauthorized"
+dest=https://....trycloudflare.com/_next/hmr?id=... type=ws
+```
+
+that is `next dev` refusing a cross-origin request to a dev-only endpoint. It
+rejects the HMR WebSocket with a bare `Unauthorized` string that is not valid
+HTTP, which is why the tunnel calls the response malformed.
+
+`*.trycloudflare.com` is already allowed in `next.config.ts`. For your own
+domain, add it:
+
+```bash
+ALLOWED_DEV_ORIGINS=game.example.com,*.example.com
+```
+
+Or use `npm run start:online`, where the check does not exist at all. Note the
+game itself still works while this error repeats — only hot reload is broken.
+
 What you give up versus a named tunnel:
 
 - **The URL changes every run.** Quick tunnels are ephemeral, so last night's

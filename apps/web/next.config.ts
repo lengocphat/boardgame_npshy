@@ -9,6 +9,20 @@ loadEnv({ path: "../../.env" });
 const nextConfig: NextConfig = {
   // @party/shared is published as TypeScript source, not a compiled bundle.
   transpilePackages: ['@party/shared'],
+  /**
+   * `next dev` blocks cross-origin requests to dev-only endpoints, and rejects
+   * the HMR WebSocket with a bare "Unauthorized" that is not even valid HTTP —
+   * which a tunnel reports as "malformed HTTP response". Serving the dev server
+   * through a tunnel therefore needs the tunnel hostname listed here.
+   *
+   * Only affects `next dev`; a production build has no such check.
+   */
+  allowedDevOrigins: [
+    '*.trycloudflare.com',
+    ...(process.env.ALLOWED_DEV_ORIGINS?.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean) ?? []),
+  ],
   env: {
     NEXT_PUBLIC_SERVER_URL: process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000",
   },

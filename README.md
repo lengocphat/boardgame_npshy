@@ -56,6 +56,7 @@ Schema: `apps/server/prisma/schema.prisma`.
 | --- | --- |
 | `npm run dev` | web + server together (what you want day to day) |
 | `npm run dev:online` | web + server + proxy, for tunnelling |
+| `npm run build && npm run start:online` | same, production mode — faster for guests |
 | `npm run dev:web` / `dev:server` / `proxy` | one at a time |
 | `npm run db:migrate` | create/apply migrations |
 | `npm run db:seed` | load word pairs (idempotent) |
