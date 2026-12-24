@@ -107,6 +107,10 @@ model GameSession {
   settings    Json
   startedAt   DateTime  @default(now()) @map("started_at")
   endedAt     DateTime? @map("ended_at")
+  /// Set when the host sends the room back to the lobby after reading the
+  /// results. The row stays for statistics and audit; it just stops being the
+  /// room's current session, which is what makes the lobby render again.
+  archivedAt  DateTime? @map("archived_at")
 
   room        Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
   players     GamePlayer[]

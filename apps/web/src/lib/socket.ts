@@ -97,16 +97,37 @@ export function ask<T = void>(
   });
 }
 
+/**
+ * Reads a JSON body, or says what actually came back.
+ *
+ * Same-origin is right behind the proxy or a tunnel, but opening the Next dev
+ * server directly from another device skips the proxy: `/api` then lands on
+ * Next, which answers with an HTML 404, and `response.json()` fails with an
+ * opaque `<!DOCTYPE` parse error that names neither the cause nor the cure.
+ */
+async function readJson<T>(response: Response, url: string): Promise<T> {
+  if (!(response.headers.get('content-type') ?? '').includes('application/json')) {
+    throw new Error(
+      `${url} trả về HTML chứ không phải JSON (HTTP ${response.status}). ` +
+        'Trang đang gọi thẳng Next thay vì máy chủ game — hãy mở qua cổng 8080 ' +
+        '(npm run dev:online) thay vì cổng 3000.',
+    );
+  }
+  return (await response.json()) as T;
+}
+
 /** GET against the game server with the session cookie attached. */
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${serverOrigin() ?? ''}${path}`, { credentials: 'include' });
-  const data = (await response.json()) as T & { error?: string };
+  const url = `${serverOrigin() ?? ''}${path}`;
+  const response = await fetch(url, { credentials: 'include' });
+  const data = await readJson<T & { error?: string }>(response, url);
   if (!response.ok) throw new Error(data.error ?? `GET ${path} failed.`);
   return data;
 }
 
 export async function createSession(nickname: string, avatar: string): Promise<void> {
-  const response = await fetch(`${serverOrigin() ?? ''}/api/session`, {
+  const url = `${serverOrigin() ?? ''}/api/session`;
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // Required for the server to set the httpOnly session cookie cross-origin.
@@ -114,6 +135,6 @@ export async function createSession(nickname: string, avatar: string): Promise<v
     body: JSON.stringify({ nickname, avatar }),
   });
 
-  const data = (await response.json()) as { error?: string };
+  const data = await readJson<{ error?: string }>(response, url);
   if (!response.ok) throw new Error(data.error ?? 'Không tạo được phiên chơi.');
 }

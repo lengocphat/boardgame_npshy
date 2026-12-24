@@ -1,10 +1,8 @@
 import {
   mrWhite,
   requireGame,
-  type MrWhiteAction,
-  type MrWhiteSecret,
+  type BaseState,
   type MrWhiteSettings,
-  type MrWhiteState,
   type SessionView,
 } from '@party/shared';
 import { db } from '../db';
@@ -16,21 +14,33 @@ type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
 const rng = () => Math.random();
 
 /**
+ * The shape `game_private_data` stores, for every game. `word` is a Mr. White
+ * concept the column already carried; other games leave it null.
+ */
+export interface GameSecret {
+  role: string;
+  word: string | null;
+}
+
+/** Settings are a game's own business; the platform only passes them through. */
+type AnySettings = Record<string, unknown>;
+
+/**
  * Loads every player's secret for a session.
  *
  * The engine needs all of them to evaluate win conditions, which is why this
  * exists — but its result must never be serialised to a client. Only
  * `secretFor()` leaves this module.
  */
-async function loadSecrets(tx: Tx, sessionId: string): Promise<Record<string, MrWhiteSecret>> {
+async function loadSecrets(tx: Tx, sessionId: string): Promise<Record<string, GameSecret>> {
   const rows = await tx.gamePrivateData.findMany({
     where: { sessionId },
     select: { playerId: true, role: true, word: true },
   });
 
-  const secrets: Record<string, MrWhiteSecret> = {};
+  const secrets: Record<string, GameSecret> = {};
   for (const row of rows) {
-    secrets[row.playerId] = { role: row.role as MrWhiteSecret['role'], word: row.word };
+    secrets[row.playerId] = { role: row.role, word: row.word };
   }
   return secrets;
 }
@@ -42,13 +52,61 @@ export async function secretFor(sessionId: string, playerId: string) {
     select: { role: true, word: true },
   });
   if (!row) return null;
-  return { sessionId, role: row.role as MrWhiteSecret['role'], word: row.word };
+  return { sessionId, role: row.role, word: row.word };
+}
+
+/**
+ * Each player's own view of a running game, beyond their role: a wolf's allies,
+ * a seer's readings. Empty for games that keep no running secrets.
+ *
+ * Built for the whole table in one pass because the caller sends one view per
+ * player after every action — but each entry leaves the server on its owner's
+ * private channel and nowhere else.
+ */
+export async function privateViews(sessionId: string): Promise<Record<string, unknown>> {
+  const session = await db.gameSession.findUnique({
+    where: { id: sessionId },
+    select: { gameId: true, publicState: true },
+  });
+  if (!session) return {};
+
+  const game = requireGame(session.gameId);
+  if (!game.privateView) return {};
+
+  const secrets = await loadSecrets(db, sessionId);
+  const state = session.publicState as unknown as BaseState;
+
+  const views: Record<string, unknown> = {};
+  for (const playerId of Object.keys(secrets)) {
+    const view = game.privateView(state, playerId, secrets);
+    if (view) views[playerId] = view;
+  }
+  return views;
 }
 
 export interface StartedGame {
   sessionId: string;
   /** Per-player secrets, for delivery to each private channel. */
-  secrets: Record<string, MrWhiteSecret>;
+  secrets: Record<string, GameSecret>;
+}
+
+/**
+ * Last stop before setup, for a game that needs a secret prepared from the
+ * database.
+ *
+ * shortcut: only Mr. White needs one, so the step is a branch rather than a
+ * `GameModule` hook — the engine takes its pair through `settings.customPair`.
+ * Move it into the module interface the day a third game needs the same thing.
+ */
+async function resolveSettings(
+  gameId: string,
+  roomId: string,
+  settings: AnySettings,
+): Promise<AnySettings> {
+  if (gameId !== mrWhite.meta.id) return settings;
+  const mr = settings as unknown as MrWhiteSettings;
+  const customPair = mr.customPair ?? (await pickWordPair(roomId, mr.lang, mr.categories));
+  return { ...settings, customPair };
 }
 
 export async function startGame(hostId: string, roomId: string): Promise<StartedGame> {
@@ -69,16 +127,12 @@ export async function startGame(hostId: string, roomId: string): Promise<Started
   });
 
   const playerIds = seats.map((seat) => seat.playerId);
-  const settings = room.settings as unknown as MrWhiteSettings;
+  const settings = room.settings as AnySettings;
 
   const errors = game.validateSettings(settings, playerIds.length);
   if (errors.length > 0) throw new AppError(errors.join(' '));
 
-  const pair = settings.customPair ?? (await pickWordPair(roomId, settings.lang, settings.categories));
-
-  // The engine takes its word pair through settings; resolve it here so the
-  // generic GameModule contract stays free of Mr. White specifics.
-  const effectiveSettings: MrWhiteSettings = { ...settings, customPair: pair };
+  const effectiveSettings = await resolveSettings(game.meta.id, roomId, settings);
   const { state, secrets } = game.setup({
     playerIds,
     settings: effectiveSettings,
@@ -86,7 +140,8 @@ export async function startGame(hostId: string, roomId: string): Promise<Started
     now: new Date(),
   });
 
-  const typedState = state as MrWhiteState;
+  const typedState = state as BaseState;
+  const typedSecrets = secrets as Record<string, GameSecret>;
 
   const sessionId = await db.$transaction(async (tx) => {
     const session = await tx.gameSession.create({
@@ -104,13 +159,11 @@ export async function startGame(hostId: string, roomId: string): Promise<Started
           })),
         },
         privateData: {
-          create: Object.entries(secrets as Record<string, MrWhiteSecret>).map(
-            ([playerId, secret]) => ({
-              playerId,
-              role: secret.role,
-              word: secret.word,
-            }),
-          ),
+          create: Object.entries(typedSecrets).map(([playerId, secret]) => ({
+            playerId,
+            role: secret.role,
+            word: secret.word,
+          })),
         },
       },
       select: { id: true },
@@ -122,14 +175,15 @@ export async function startGame(hostId: string, roomId: string): Promise<Started
     return session.id;
   });
 
-  return { sessionId, secrets: secrets as Record<string, MrWhiteSecret> };
+  return { sessionId, secrets: typedSecrets };
 }
 
 interface LiveSession {
   id: string;
   gameId: string;
-  state: MrWhiteState;
-  settings: MrWhiteSettings;
+  /** Only the fields the platform itself reads; the rest is the game's own. */
+  state: BaseState;
+  settings: AnySettings;
 }
 
 /**
@@ -159,8 +213,8 @@ async function withLiveSession<T>(roomId: string, fn: (tx: Tx, session: LiveSess
     return fn(tx, {
       id: row.id,
       gameId: row.gameId,
-      state: row.publicState as unknown as MrWhiteState,
-      settings: row.settings as unknown as MrWhiteSettings,
+      state: row.publicState as unknown as BaseState,
+      settings: row.settings as AnySettings,
     });
   });
 }
@@ -169,12 +223,14 @@ async function withLiveSession<T>(roomId: string, fn: (tx: Tx, session: LiveSess
 async function commitState(
   tx: Tx,
   session: LiveSession,
-  next: MrWhiteState,
-  action: MrWhiteAction,
+  next: BaseState,
+  action: { type: string },
   actorId: string | null,
-  secrets: Record<string, MrWhiteSecret>,
+  secrets: Record<string, GameSecret>,
   roomId: string,
 ): Promise<void> {
+  const finished = requireGame(session.gameId).isFinished(next);
+
   await tx.gameAction.create({
     data: {
       sessionId: session.id,
@@ -191,7 +247,7 @@ async function commitState(
       phase: next.phase,
       round: next.round,
       publicState: next as object,
-      ...(next.phase === 'GAME_OVER' ? { endedAt: new Date() } : {}),
+      ...(finished ? { endedAt: new Date() } : {}),
     },
   });
 
@@ -203,7 +259,7 @@ async function commitState(
     });
   }
 
-  if (next.phase === 'GAME_OVER') {
+  if (finished) {
     await finalise(tx, session, next, secrets, roomId);
   }
 }
@@ -215,20 +271,14 @@ async function commitState(
 async function finalise(
   tx: Tx,
   session: LiveSession,
-  state: MrWhiteState,
-  secrets: Record<string, MrWhiteSecret>,
+  state: BaseState,
+  secrets: Record<string, GameSecret>,
   roomId: string,
 ): Promise<void> {
-  const civilianWord = Object.values(secrets).find((s) => s.role === 'CIVILIAN')?.word ?? null;
-  const undercoverWord = Object.values(secrets).find((s) => s.role === 'UNDERCOVER')?.word ?? null;
-
+  const game = requireGame(session.gameId);
   const winners = new Set(
-    Object.keys(secrets).filter((id) => {
-      const role = secrets[id].role;
-      if (state.winner === 'CIVILIAN') return role === 'CIVILIAN';
-      if (state.winner === 'INFILTRATOR') return role !== 'CIVILIAN';
-      return state.goldenGuess?.playerId === id;
-    }),
+    game.winners?.(state, secrets) ??
+      Object.keys(secrets).filter((id) => (state.scores[id] ?? 0) > 0),
   );
 
   await tx.gameResult.create({
@@ -237,23 +287,30 @@ async function finalise(
       roomId,
       payload: {
         winner: state.winner,
-        words: { civilian: civilianWord, undercover: undercoverWord },
         roles: Object.fromEntries(
           Object.entries(secrets).map(([id, secret]) => [id, secret.role]),
         ),
         scores: state.scores,
-        eliminations: state.eliminations,
-        voteHistory: state.voteHistory,
-        clues: state.clues,
-        goldenGuess: state.goldenGuess,
-        startedAt: state.startedAt,
-        endedAt: state.endedAt,
+        // The whole final state, rather than a hand-picked list of fields no
+        // second game would share. None of it is secret once the game is over.
+        state: state as object,
+        // Mr. White's pair, read back by `pickWordPair` to avoid repeats.
+        words: (session.settings.customPair as object | undefined) ?? null,
       } as object,
     },
   });
 
+  // The per-role counters are Mr. White's own columns. `player_statistics` has
+  // no UI yet, so a second game gets the generic rows and nothing more.
+  const isMrWhite = session.gameId === mrWhite.meta.id;
   for (const [playerId, secret] of Object.entries(secrets)) {
     const won = winners.has(playerId);
+    const roleCounters = {
+      asCivilian: isMrWhite && secret.role === 'CIVILIAN' ? 1 : 0,
+      asUndercover: isMrWhite && secret.role === 'UNDERCOVER' ? 1 : 0,
+      asMrWhite: isMrWhite && secret.role === 'MR_WHITE' ? 1 : 0,
+      mrWhiteGuessWins: isMrWhite && state.winner === 'MR_WHITE' && won ? 1 : 0,
+    };
     await tx.playerStatistics.upsert({
       where: { playerId },
       create: {
@@ -262,20 +319,17 @@ async function finalise(
         wins: won ? 1 : 0,
         losses: won ? 0 : 1,
         totalPoints: state.scores[playerId] ?? 0,
-        asCivilian: secret.role === 'CIVILIAN' ? 1 : 0,
-        asUndercover: secret.role === 'UNDERCOVER' ? 1 : 0,
-        asMrWhite: secret.role === 'MR_WHITE' ? 1 : 0,
-        mrWhiteGuessWins: state.winner === 'MR_WHITE' && won ? 1 : 0,
+        ...roleCounters,
       },
       update: {
         gamesPlayed: { increment: 1 },
         wins: { increment: won ? 1 : 0 },
         losses: { increment: won ? 0 : 1 },
         totalPoints: { increment: state.scores[playerId] ?? 0 },
-        asCivilian: { increment: secret.role === 'CIVILIAN' ? 1 : 0 },
-        asUndercover: { increment: secret.role === 'UNDERCOVER' ? 1 : 0 },
-        asMrWhite: { increment: secret.role === 'MR_WHITE' ? 1 : 0 },
-        mrWhiteGuessWins: { increment: state.winner === 'MR_WHITE' && won ? 1 : 0 },
+        asCivilian: { increment: roleCounters.asCivilian },
+        asUndercover: { increment: roleCounters.asUndercover },
+        asMrWhite: { increment: roleCounters.asMrWhite },
+        mrWhiteGuessWins: { increment: roleCounters.mrWhiteGuessWins },
       },
     });
   }
@@ -294,8 +348,8 @@ async function finalise(
 export async function applyAction(
   actorId: string | null,
   roomId: string,
-  build: (session: LiveSession, secrets: Record<string, MrWhiteSecret>) => MrWhiteAction,
-): Promise<MrWhiteState> {
+  build: (session: LiveSession, secrets: Record<string, GameSecret>) => { type: string },
+): Promise<BaseState> {
   return withLiveSession(roomId, async (tx, session) => {
     const secrets = await loadSecrets(tx, session.id);
     const action = build(session, secrets);
@@ -305,7 +359,7 @@ export async function applyAction(
       secrets,
       now: new Date(),
       rng,
-    }) as MrWhiteState;
+    }) as BaseState;
 
     await commitState(tx, session, next, action, actorId, secrets, roomId);
     return next;
@@ -323,7 +377,7 @@ export async function castVote(
   voterId: string,
   roomId: string,
   targetId: string,
-): Promise<{ closed: boolean; state: MrWhiteState }> {
+): Promise<{ closed: boolean; state: BaseState }> {
   return withLiveSession(roomId, async (tx, session) => {
     const { state, settings } = session;
 
@@ -372,22 +426,19 @@ export async function castVote(
     // Everyone alive has voted: count them. Otherwise just publish progress,
     // which deliberately carries a count and not the votes themselves.
     const everyoneVoted = ballots.length >= state.alive.length;
-    const action: MrWhiteAction = everyoneVoted
+    const action = everyoneVoted
       ? {
           type: 'CLOSE_BALLOT',
           votes: Object.fromEntries(ballots.map((b) => [b.voterId, b.targetId])),
         }
       : { type: 'VOTE_PROGRESS', cast: ballots.length };
 
-    const next = game.reduce(state, action, settings, ctx) as MrWhiteState;
+    const next = game.reduce(state, action, settings, ctx) as BaseState;
     await commitState(tx, session, next, action, voterId, secrets, roomId);
 
     return { closed: everyoneVoted, state: next };
   });
 }
-
-/** Phases whose deadline a client may report as expired. */
-const TIMED_PHASES = new Set(['DESCRIPTION', 'DISCUSSION', 'VOTING', 'GOLDEN_GUESS']);
 
 /**
  * Advances a phase whose timer has run out.
@@ -396,30 +447,20 @@ const TIMED_PHASES = new Set(['DESCRIPTION', 'DISCUSSION', 'VOTING', 'GOLDEN_GUE
  * its own clock, so a device with a fast clock cannot skip a phase early.
  * Votes already cast are counted rather than discarded.
  */
-export async function advanceOnDeadline(roomId: string): Promise<MrWhiteState | null> {
+export async function advanceOnDeadline(roomId: string): Promise<BaseState | null> {
   return advance(roomId, { actorId: null, requireExpiredDeadline: true });
 }
-
-/** Phases the host may move on from without waiting for a timer. */
-const HOST_ADVANCEABLE = new Set([
-  'ROLE_REVEAL',
-  'DESCRIPTION',
-  'DISCUSSION',
-  'VOTING',
-  'ELIMINATION',
-  'GOLDEN_GUESS',
-]);
 
 /**
  * Host-driven advance: ending discussion early, or unsticking a phase that is
  * waiting on someone who will never answer.
  *
- * VOTING is included deliberately. A ballot otherwise closes only when every
+ * Voting is advanceable deliberately. A ballot otherwise closes only when every
  * living player has voted, so one disconnected player stalls the round until
  * the timer rescues it — and with the voting timer set to 0 there is no timer,
  * so it would stall forever. Forcing it counts the votes already cast.
  */
-export async function hostAdvance(hostId: string, roomId: string): Promise<MrWhiteState> {
+export async function hostAdvance(hostId: string, roomId: string): Promise<BaseState> {
   const room = await db.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
   if (!room) throw new AppError('Phòng không tồn tại.', 404);
   if (room.hostId !== hostId) throw new AppError('Chỉ chủ phòng làm được việc này.', 403);
@@ -433,16 +474,19 @@ export async function hostAdvance(hostId: string, roomId: string): Promise<MrWhi
  * Moves a phase on, either because its deadline passed or because the host
  * forced it. Shared so both paths close a ballot the same way: with the votes
  * actually cast, rather than discarding them.
+ *
+ * Which phases may be skipped is the reducer's business, not a list kept here:
+ * a game returns its state unchanged for an ADVANCE it does not handle, and
+ * that identity is what "nothing to advance" means.
  */
 async function advance(
   roomId: string,
   opts: { actorId: string | null; requireExpiredDeadline: boolean },
-): Promise<MrWhiteState | null> {
+): Promise<BaseState | null> {
   return withLiveSession(roomId, async (tx, session) => {
     const { state, settings } = session;
-
-    const phases = opts.requireExpiredDeadline ? TIMED_PHASES : HOST_ADVANCEABLE;
-    if (!phases.has(state.phase)) return null;
+    const game = requireGame(session.gameId);
+    if (game.isFinished(state)) return null;
 
     if (opts.requireExpiredDeadline) {
       // The client only *reports* expiry; this re-check against the server's
@@ -451,9 +495,8 @@ async function advance(
     }
 
     const secrets = await loadSecrets(tx, session.id);
-    const game = requireGame(session.gameId);
 
-    let action: MrWhiteAction = { type: 'ADVANCE' };
+    let action: { type: string; votes?: Record<string, string> } = { type: 'ADVANCE' };
     if (state.phase === 'VOTING') {
       const ballots = await tx.gameVote.findMany({
         where: { sessionId: session.id, round: state.round, revote: state.ballot.revote },
@@ -469,9 +512,59 @@ async function advance(
       secrets,
       now: new Date(),
       rng,
-    }) as MrWhiteState;
+    }) as BaseState;
+    // Nothing moved: this phase waits on a player, not on the clock or the host.
+    if (next === state) return null;
+
     await commitState(tx, session, next, action, opts.actorId, secrets, roomId);
     return next;
+  });
+}
+
+/**
+ * Whether a player may still speak in the room.
+ *
+ * True whenever no game is running: the lobby and the results screen belong to
+ * everyone. While one is running, a dead player who could still type would hand
+ * the table everything they learned on the way out — in Werewolf that is the
+ * whole game, and in Mr. White it is the word.
+ */
+export async function canSpeak(roomId: string, playerId: string): Promise<boolean> {
+  const session = await db.gameSession.findFirst({
+    where: { roomId, endedAt: null },
+    select: { publicState: true },
+  });
+  if (!session) return true;
+  return (session.publicState as unknown as BaseState).alive.includes(playerId);
+}
+
+/**
+ * Sends the room back to its lobby after a game has finished.
+ *
+ * The session row is kept — statistics, the action log and `pickWordPair`'s
+ * repeat check all read it. Archiving only stops it being the room's *current*
+ * session, which is what makes `getRoomView` report no session and every
+ * client render the lobby again.
+ *
+ * Refuses while a game is still running: leaving the table mid-game is
+ * `room:leave`, not this.
+ */
+export async function returnToLobby(hostId: string, roomId: string): Promise<void> {
+  const room = await db.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
+  if (!room) throw new AppError('Phòng không tồn tại.', 404);
+  if (room.hostId !== hostId) throw new AppError('Chỉ chủ phòng làm được việc này.', 403);
+
+  const session = await db.gameSession.findFirst({
+    where: { roomId, archivedAt: null },
+    orderBy: { startedAt: 'desc' },
+    select: { id: true, endedAt: true },
+  });
+  if (!session) throw new AppError('Phòng đang ở sảnh chờ rồi.', 409);
+  if (!session.endedAt) throw new AppError('Ván đấu chưa kết thúc.', 409);
+
+  await db.gameSession.update({
+    where: { id: session.id },
+    data: { archivedAt: new Date() },
   });
 }
 

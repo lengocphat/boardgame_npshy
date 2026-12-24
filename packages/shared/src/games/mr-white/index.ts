@@ -19,9 +19,18 @@ export const mrWhite: GameModule<MrWhiteSettings, MrWhiteState, MrWhiteAction, M
   },
   defaultSettings,
   validateSettings,
+  rosterSettingKeys: ['undercovers', 'mrWhites'],
   setup,
   reduce,
   isFinished: (state) => state.phase === 'GAME_OVER',
+  // A whole side wins together, dead or alive — scores only pay the survivors.
+  winners: (state, secrets) =>
+    Object.keys(secrets).filter((id) => {
+      const { role } = secrets[id];
+      if (state.winner === 'CIVILIAN') return role === 'CIVILIAN';
+      if (state.winner === 'INFILTRATOR') return role !== 'CIVILIAN';
+      return state.goldenGuess?.playerId === id;
+    }),
 };
 
 export type { MrWhiteAction, MrWhiteSecret, MrWhiteSettings, MrWhiteState };

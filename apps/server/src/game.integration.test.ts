@@ -2,7 +2,7 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import { type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { io as connect, type Socket } from 'socket.io-client';
-import type { AckResult, MrWhiteState, RoomView, SecretView } from '@party/shared';
+import type { AckResult, ChatMessage, MrWhiteState, RoomView, SecretView } from '@party/shared';
 import { createHttpApp } from './http';
 import { attachSocketServer } from './socket';
 import { db } from './db';
@@ -25,6 +25,8 @@ interface Client {
   playerId: string;
   nickname: string;
   secret?: SecretView;
+  /** The latest private view, for games that keep secrets while they run. */
+  privateState?: unknown;
   /** Every room:state this client received, for leak scanning. */
   broadcasts: RoomView[];
 }
@@ -50,6 +52,9 @@ async function newClient(nickname: string): Promise<Client> {
   socket.on('room:state', (view: RoomView) => client.broadcasts.push(view));
   socket.on('game:secret', (secret: SecretView) => {
     client.secret = secret;
+  });
+  socket.on('game:private', (payload: { state: unknown }) => {
+    client.privateState = payload.state;
   });
   return client;
 }
@@ -83,10 +88,14 @@ async function latestState(roomId: string): Promise<MrWhiteState> {
 }
 
 /** Creates a room with `count` players and starts a game. */
-async function startTable(count: number, settings?: Record<string, unknown>) {
+async function startTable(
+  count: number,
+  settings?: Record<string, unknown>,
+  gameId = 'mr-white',
+) {
   const host = await newClient('Host');
   const created = await expectOk<{ roomId: string; code: string }>(host.socket, 'room:create', {
-    gameId: 'mr-white',
+    gameId,
   });
 
   const guests: Client[] = [];
@@ -443,5 +452,353 @@ describe('a complete game', () => {
     const stats = await db.playerStatistics.findUnique({ where: { playerId: mrWhite.playerId } });
     expect(stats?.wins).toBe(1);
     expect(stats?.mrWhiteGuessWins).toBe(1);
+  });
+});
+
+/**
+ * Werewolf is the first game whose *running* state holds secrets, so the leak
+ * scan here is stricter than Mr. White's: the night must survive the round trip
+ * through the database and the broadcast without any of it reaching the room.
+ */
+describe('werewolf', () => {
+  const WEREWOLF_SETTINGS = {
+    roles: { WEREWOLF: 1, SEER: 1, GUARD: 1, WITCH: 1, HUNTER: 1 },
+  };
+
+  async function startVillage(count = 7) {
+    const table = await startTable(count, WEREWOLF_SETTINGS, 'werewolf');
+    for (const client of table.all) await expectOk(client.socket, 'game:reveal-confirm');
+    return table;
+  }
+
+  function roleOf(all: Client[], role: string): Client {
+    return all.find((c) => c.secret!.role === role)!;
+  }
+
+  function wwState(roomId: string) {
+    return stateOf(roomId) as unknown as Promise<{
+      phase: string;
+      alive: string[];
+      nightProgress: { cast: number; total: number };
+      lastNight: string[];
+      deaths: { playerId: string; role: string; cause: string }[];
+    }>;
+  }
+
+  it('deals werewolf roles and no words', async () => {
+    const { all } = await startVillage();
+
+    const roles = all.map((c) => c.secret!.role);
+    expect(roles.filter((r) => r === 'WEREWOLF')).toHaveLength(1);
+    expect(roles.filter((r) => r === 'SEER')).toHaveLength(1);
+    expect(roles.filter((r) => r === 'VILLAGER')).toHaveLength(2);
+    for (const client of all) expect(client.secret!.word).toBeNull();
+  });
+
+  it('tells a wolf who its allies are, and tells a villager nothing', async () => {
+    const { all } = await startTable(
+      8,
+      { roles: { WEREWOLF: 2, SEER: 1, GUARD: 0, WITCH: 0, HUNTER: 0 } },
+      'werewolf',
+    );
+    for (const client of all) await expectOk(client.socket, 'game:reveal-confirm');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const wolves = all.filter((c) => c.secret!.role === 'WEREWOLF');
+    const wolfView = wolves[0].privateState as { allies: string[] };
+    expect(wolfView.allies).toEqual([wolves[1].playerId]);
+
+    const villager = all.find((c) => c.secret!.role === 'VILLAGER')!;
+    expect(villager.privateState).toBeUndefined();
+  });
+
+  it('plays a night through to dawn without leaking it', async () => {
+    const { all, roomId } = await startVillage();
+    const wolf = roleOf(all, 'WEREWOLF');
+    const seer = roleOf(all, 'SEER');
+    const guard = roleOf(all, 'GUARD');
+    const witch = roleOf(all, 'WITCH');
+    const victim = all.find((c) => c.secret!.role === 'VILLAGER')!;
+
+    expect((await wwState(roomId)).phase).toBe('NIGHT_GUARD');
+    await expectOk(guard.socket, 'game:night-action', { act: 'GUARD', targetId: guard.playerId });
+    await expectOk(wolf.socket, 'game:night-action', { act: 'WOLF', targetId: victim.playerId });
+    await expectOk(seer.socket, 'game:night-action', { act: 'SEER', targetId: wolf.playerId });
+
+    // The seer learns the answer on her own channel, nobody else's.
+    const peeks = (seer.privateState as { peeks: { isWolf: boolean }[] }).peeks;
+    expect(peeks.at(-1)!.isWolf).toBe(true);
+
+    expect((await wwState(roomId)).phase).toBe('NIGHT_WITCH');
+    await expectOk(witch.socket, 'game:night-action', { act: 'WITCH_PASS', targetId: null });
+
+    const dawn = await wwState(roomId);
+    expect(dawn.phase).toBe('DAY_ANNOUNCE');
+    expect(dawn.lastNight).toEqual([victim.playerId]);
+
+    // Nothing from the night may appear in a broadcast anyone received before
+    // the deaths were announced.
+    for (const client of all) {
+      const nightViews = client.broadcasts.filter((view) => {
+        const phase = (view.session?.publicState as { phase?: string } | undefined)?.phase;
+        return phase !== undefined && phase.startsWith('NIGHT_');
+      });
+      expect(nightViews.length).toBeGreaterThan(0);
+
+      for (const view of nightViews) {
+        // The snapshot only. `settings.roles` names the roles in play on
+        // purpose — the table's composition is public in this game.
+        const json = JSON.stringify(view.session!.publicState);
+        for (const leak of ['victimId', 'seerPeeks', 'wolfPicks', 'guardedId', 'poisonedId']) {
+          expect(json, `${leak} leaked into a broadcast`).not.toContain(leak);
+        }
+        // Quoted, so this catches a role as a value without tripping over
+        // phase names like "NIGHT_GUARD".
+        expect(json).not.toMatch(/"(WEREWOLF|SEER|WITCH|HUNTER|GUARD|VILLAGER)"/);
+      }
+    }
+  });
+
+  it('merges one role counter without clobbering the others', async () => {
+    const host = await newClient('Chủ làng');
+    const created = await expectOk<{ roomId: string; code: string }>(host.socket, 'room:create', {
+      gameId: 'werewolf',
+    });
+
+    // Two taps on different counters, as fast as a host can manage them. Each
+    // carries only the role it moved, so neither may undo the other.
+    await expectOk(host.socket, 'room:settings', { settings: { roles: { GUARD: 1 } } });
+    await expectOk(host.socket, 'room:settings', { settings: { roles: { WITCH: 1 } } });
+
+    const room = await db.room.findUniqueOrThrow({ where: { id: created.roomId } });
+    const roles = (room.settings as { roles: Record<string, number> }).roles;
+    expect(roles).toMatchObject({ GUARD: 1, WITCH: 1, WEREWOLF: 1, SEER: 1 });
+  });
+
+  it('cuts the dead out of chat while the game runs', async () => {
+    const { all, roomId } = await startVillage();
+    const wolf = roleOf(all, 'WEREWOLF');
+    const seer = roleOf(all, 'SEER');
+    const guard = roleOf(all, 'GUARD');
+    const witch = roleOf(all, 'WITCH');
+    const victim = all.find((c) => c.secret!.role === 'VILLAGER')!;
+
+    await expectOk(guard.socket, 'game:night-action', { act: 'GUARD', targetId: guard.playerId });
+    await expectOk(wolf.socket, 'game:night-action', { act: 'WOLF', targetId: victim.playerId });
+    await expectOk(seer.socket, 'game:night-action', { act: 'SEER', targetId: wolf.playerId });
+    await expectOk(witch.socket, 'game:night-action', { act: 'WITCH_PASS', targetId: null });
+    expect((await wwState(roomId)).alive).not.toContain(victim.playerId);
+
+    const refused = await emit(victim.socket, 'chat:send', { text: 'p3 là Sói đấy!' });
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toMatch(/bị loại/i);
+
+    // Reading is still theirs, and the living are unaffected.
+    await expectOk(victim.socket, 'chat:history');
+    await expectOk(wolf.socket, 'chat:send', { text: 'ai mà biết được' });
+  });
+
+  it('refuses a night move from the wrong role', async () => {
+    const { all } = await startVillage();
+    const villager = all.find((c) => c.secret!.role === 'VILLAGER')!;
+
+    const result = await emit(villager.socket, 'game:night-action', {
+      act: 'WOLF',
+      targetId: all[0].playerId,
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('refuses to guard the same player two nights running', async () => {
+    const { all, roomId } = await startVillage();
+    const guard = roleOf(all, 'GUARD');
+    const wolf = roleOf(all, 'WEREWOLF');
+    const seer = roleOf(all, 'SEER');
+    const witch = roleOf(all, 'WITCH');
+    const villagers = all.filter((c) => c.secret!.role === 'VILLAGER');
+
+    await expectOk(guard.socket, 'game:night-action', {
+      act: 'GUARD',
+      targetId: villagers[0].playerId,
+    });
+    await expectOk(wolf.socket, 'game:night-action', { act: 'WOLF', targetId: seer.playerId });
+    await expectOk(seer.socket, 'game:night-action', { act: 'SEER', targetId: wolf.playerId });
+    await expectOk(witch.socket, 'game:night-action', { act: 'WITCH_PASS', targetId: null });
+
+    // Morning, discussion, a tied ballot that hangs nobody, then night again.
+    const host = all[0];
+    await expectOk(host.socket, 'game:next'); // DAY_ANNOUNCE -> DISCUSSION
+    await expectOk(host.socket, 'game:next'); // DISCUSSION -> VOTING
+    await expectOk(host.socket, 'game:next'); // force an empty ballot
+    await expectOk(host.socket, 'game:next'); // ELIMINATION -> next night
+    expect((await wwState(roomId)).phase).toBe('NIGHT_GUARD');
+
+    const repeat = await emit(guard.socket, 'game:night-action', {
+      act: 'GUARD',
+      targetId: villagers[0].playerId,
+    });
+    expect(repeat.ok).toBe(false);
+    if (repeat.ok) return;
+    expect(repeat.error).toMatch(/hai đêm/i);
+  });
+});
+
+describe('returning to the lobby', () => {
+  /** Plays a 5-player table to GAME_OVER the shortest way there is. */
+  async function finishedTable() {
+    const table = await startTable(5, { undercovers: 1, mrWhites: 0 });
+    const undercover = table.all.find((c) => c.secret!.role === 'UNDERCOVER')!;
+    await playDescriptions(table.all, table.roomId);
+    await expectOk(table.host.socket, 'game:next');
+    await voteOut(table.all, table.roomId, undercover.playerId);
+    await expectOk(table.host.socket, 'game:next');
+    expect((await latestState(table.roomId)).phase).toBe('GAME_OVER');
+    return table;
+  }
+
+  it('clears the finished session so every client renders the lobby', async () => {
+    const { host, guests, roomId } = await finishedTable();
+    // Someone other than the host must see it too: this is a room-wide move.
+    const seen = new Promise<RoomView>((resolve) =>
+      guests[0].socket.once('room:state', resolve),
+    );
+
+    await expectOk(host.socket, 'room:to-lobby');
+
+    expect((await seen).session).toBeNull();
+    const view = await expectOk<RoomView>(host.socket, 'room:watch', { roomId });
+    expect(view.session).toBeNull();
+    expect(view.status).toBe('LOBBY');
+  });
+
+  it('keeps the session row for statistics and audit', async () => {
+    const { host, roomId } = await finishedTable();
+    await expectOk(host.socket, 'room:to-lobby');
+
+    const session = await db.gameSession.findFirstOrThrow({ where: { roomId } });
+    expect(session.archivedAt).not.toBeNull();
+    expect(await db.gameResult.count({ where: { roomId } })).toBe(1);
+  });
+
+  it('lets the host start a fresh game from there', async () => {
+    const { host, roomId } = await finishedTable();
+    await expectOk(host.socket, 'room:to-lobby');
+
+    await expectOk<{ sessionId: string }>(host.socket, 'game:start');
+    const view = await expectOk<RoomView>(host.socket, 'room:watch', { roomId });
+    expect(view.session).not.toBeNull();
+    expect((view.session!.publicState as MrWhiteState).phase).toBe('ROLE_REVEAL');
+  });
+
+  it('refuses anyone who is not the host', async () => {
+    const { guests } = await finishedTable();
+    const result = await emit(guests[0].socket, 'room:to-lobby');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/chủ phòng/i);
+  });
+
+  it('refuses while the game is still running', async () => {
+    const { host } = await startTable(5, { undercovers: 1, mrWhites: 0 });
+    const result = await emit(host.socket, 'room:to-lobby');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/chưa kết thúc/i);
+  });
+
+  it('refuses a second time, when there is nothing left to clear', async () => {
+    const { host } = await finishedTable();
+    await expectOk(host.socket, 'room:to-lobby');
+    expect((await emit(host.socket, 'room:to-lobby')).ok).toBe(false);
+  });
+});
+
+describe('room chat', () => {
+  /** Two players in a lobby; chat needs a room, not a running game. */
+  async function table() {
+    const host = await newClient('Chatter');
+    const created = await expectOk<{ roomId: string; code: string }>(host.socket, 'room:create', {
+      gameId: 'mr-white',
+    });
+    const guest = await newClient('Listener');
+    await expectOk(guest.socket, 'room:join', { code: created.code });
+    return { host, guest };
+  }
+
+  it('attributes a line to the sending socket, not to the payload', async () => {
+    const { host, guest } = await table();
+    const seen = new Promise<ChatMessage>((resolve) => guest.socket.once('chat:message', resolve));
+
+    // The payload claims to be someone else; the server must ignore all of it
+    // except the text.
+    await expectOk(host.socket, 'chat:send', {
+      text: 'xin chào',
+      playerId: guest.playerId,
+      nickname: 'Kẻ mạo danh',
+    });
+
+    const message = await seen;
+    expect(message.text).toBe('xin chào');
+    expect(message.playerId).toBe(host.playerId);
+    expect(message.nickname).toBe('Chatter');
+  });
+
+  it('rejects an empty message and one over the length cap', async () => {
+    const { host } = await table();
+    expect((await emit(host.socket, 'chat:send', { text: '   ' })).ok).toBe(false);
+    expect((await emit(host.socket, 'chat:send', { text: 'x'.repeat(301) })).ok).toBe(false);
+  });
+
+  it('refuses chat from a socket that is in no room', async () => {
+    const stranger = await newClient('Người lạ');
+    expect((await emit(stranger.socket, 'chat:send', { text: 'ai đó?' })).ok).toBe(false);
+  });
+
+  it('cuts a player off from chat the moment they leave the room', async () => {
+    const { host, guest } = await table();
+    const heard: ChatMessage[] = [];
+    host.socket.on('chat:message', (message: ChatMessage) => heard.push(message));
+
+    await expectOk(guest.socket, 'room:leave');
+
+    expect((await emit(guest.socket, 'chat:send', { text: 'vẫn nghe tôi chứ?' })).ok).toBe(false);
+    expect((await emit(guest.socket, 'chat:history')).ok).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(heard).toEqual([]);
+  });
+
+  it('replays recent lines to a member who asks', async () => {
+    const { host, guest } = await table();
+    await expectOk(host.socket, 'chat:send', { text: 'dòng một' });
+    await expectOk(guest.socket, 'chat:send', { text: 'dòng hai' });
+
+    const history = await expectOk<ChatMessage[]>(guest.socket, 'chat:history');
+    expect(history.map((m) => m.text)).toEqual(['dòng một', 'dòng hai']);
+  });
+
+  it('silences an eliminated player but still lets them read', async () => {
+    const { host, all, roomId } = await startTable(7, { undercovers: 1, mrWhites: 0 });
+    await playDescriptions(all, roomId);
+    await expectOk(host.socket, 'game:next');
+
+    // A civilian: voting out the lone undercover would end the game, and the
+    // results screen is open to everyone again.
+    const victim = all.find((c) => c.secret!.role === 'CIVILIAN' && c.playerId !== host.playerId)!
+      .playerId;
+    await voteOut(all, roomId, victim);
+    const dead = all.find((c) => c.playerId === victim)!;
+
+    const result = await emit(dead.socket, 'chat:send', { text: 'từ là con mèo' });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/bị loại/i);
+
+    // Being dead removes the microphone, not the screen.
+    expect((await emit(dead.socket, 'chat:history')).ok).toBe(true);
+    expect((await emit(host.socket, 'chat:send', { text: 'tôi còn sống' })).ok).toBe(true);
+  });
+
+  it('throttles a socket that sends twice in a row', async () => {
+    const { host } = await table();
+    await expectOk(host.socket, 'chat:send', { text: 'nhanh' });
+    expect((await emit(host.socket, 'chat:send', { text: 'nhanh nữa' })).ok).toBe(false);
   });
 });

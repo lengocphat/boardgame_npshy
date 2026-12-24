@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Eye, EyeOff, Hourglass, Send, Skull, Vote } from 'lucide-react';
 import type { MrWhiteState, RoomView, SecretView } from '@party/shared';
@@ -54,23 +54,30 @@ function PeekWord({ secret }: { secret: SecretView | null }) {
   );
 }
 
-function nameOf(room: RoomView, playerId: string): string {
+export function nameOf(room: RoomView, playerId: string): string {
   return room.players.find((p) => p.playerId === playerId)?.nickname ?? 'Ai đó';
 }
 
-function avatarOf(room: RoomView, playerId: string): string {
+export function avatarOf(room: RoomView, playerId: string): string {
   return room.players.find((p) => p.playerId === playerId)?.avatar ?? '👤';
 }
 
 /** Counts down the phase deadline and reports expiry once. */
-function Timer({ state, onSend }: { state: MrWhiteState; onSend: Send }) {
-  const remaining = useCountdown(state.deadline);
+export function Timer({ deadline, onExpire }: { deadline: string | null; onExpire: () => void }) {
+  const remaining = useCountdown(deadline);
+  // Held in a ref so an inline callback does not re-fire the report on every
+  // render once the clock has hit zero. Assigned in an effect, not during
+  // render, which React 19 forbids.
+  const report = useRef(onExpire);
+  useEffect(() => {
+    report.current = onExpire;
+  });
 
   useEffect(() => {
     // The server re-checks the deadline against its own clock, so reporting
     // early or from several devices at once is harmless.
-    if (remaining === 0) onSend('game:advance');
-  }, [remaining, onSend]);
+    if (remaining === 0) report.current();
+  }, [remaining]);
 
   if (remaining === null) return null;
 
@@ -144,7 +151,7 @@ export function Play({ room, state, youId, onSend, secret }: PlayProps & { secre
       <header className="text-center">
         <p className="text-xs tracking-widest text-white/45 uppercase">Vòng {state.round}</p>
         <h2 className="text-2xl font-black">{PHASE_TITLE[state.phase] ?? state.phase}</h2>
-        <Timer state={state} onSend={onSend} />
+        <Timer deadline={state.deadline} onExpire={() => onSend('game:advance')} />
       </header>
 
       <PeekWord secret={secret} />

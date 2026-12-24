@@ -4,13 +4,16 @@ import { useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
+import type { MrWhiteState, WerewolfPrivateView, WerewolfPublicState } from '@party/shared';
 import { useRoom } from '@/hooks/use-room';
 import { useVoice } from '@/hooks/use-voice';
 import { VoiceBar } from './voice-bar';
+import { ChatPanel } from './chat-panel';
 import { Lobby } from './lobby';
 import { RoleReveal } from './game/role-reveal';
 import { Play } from './game/play';
 import { Results } from './game/results';
+import { WerewolfPlay, WerewolfResults } from './werewolf/play';
 
 /**
  * Routes the room to the right screen for its current phase.
@@ -20,7 +23,8 @@ import { Results } from './game/results';
  */
 export function RoomView({ roomId }: { roomId: string }) {
   const router = useRouter();
-  const { room, you, secret, state, connected, error, kicked, send } = useRoom(roomId);
+  const { room, you, secret, state, privateState, messages, connected, error, kicked, send } =
+    useRoom(roomId);
   const youId = you?.playerId ?? '';
   const voice = useVoice(you?.playerId ?? null);
 
@@ -83,7 +87,19 @@ export function RoomView({ roomId }: { roomId: string }) {
     );
   }
 
-  const phase = state?.phase;
+  // The snapshot is whatever the running game produced; only its phase is
+  // common ground, and the screen map below is per game.
+  const phase = (state as { phase?: string } | null)?.phase;
+  const started = Boolean(state);
+  const isWerewolf = room.gameId === 'werewolf';
+
+  // Mirrors the server rule: the lobby and the results screen are open to
+  // everyone, and while a game runs only the living may speak. The server is
+  // what enforces it — this only keeps the composer from inviting a refusal.
+  const canChat =
+    !started ||
+    phase === 'GAME_OVER' ||
+    ((state as { alive?: string[] }).alive?.includes(youId) ?? true);
 
   return (
     <main className="w-full flex-1">
@@ -113,33 +129,61 @@ export function RoomView({ roomId }: { roomId: string }) {
           exit={{ opacity: 0, y: -12 }}
           transition={{ duration: 0.22 }}
         >
-          {!state && <Lobby room={room} youId={youId} onSend={act} />}
+          {!started && <Lobby room={room} youId={youId} onSend={act} />}
 
-          {state && phase === 'ROLE_REVEAL' && (
+          {started && phase === 'ROLE_REVEAL' && (
             <RoleReveal
               secret={secret}
-              state={state}
+              state={state as MrWhiteState}
               youId={youId}
               onConfirm={() => act('game:reveal-confirm')}
             />
           )}
 
-          {state && phase === 'GAME_OVER' && (
-            <Results
-              room={room}
-              state={state}
-              secret={secret}
-              youId={youId}
-              onPlayAgain={() => act('game:start')}
-              onLeave={() => act('room:leave')}
-            />
-          )}
+          {started && phase === 'GAME_OVER' &&
+            (isWerewolf ? (
+              <WerewolfResults
+                room={room}
+                state={state as WerewolfPublicState}
+                youId={youId}
+                onPlayAgain={() => act('room:to-lobby')}
+                onLeave={() => act('room:leave')}
+              />
+            ) : (
+              <Results
+                room={room}
+                state={state as MrWhiteState}
+                secret={secret}
+                youId={youId}
+                onPlayAgain={() => act('room:to-lobby')}
+                onLeave={() => act('room:leave')}
+              />
+            ))}
 
-          {state && phase && !['ROLE_REVEAL', 'GAME_OVER'].includes(phase) && (
-            <Play room={room} state={state} youId={youId} onSend={act} secret={secret} />
-          )}
+          {started && phase && !['ROLE_REVEAL', 'GAME_OVER'].includes(phase) &&
+            (isWerewolf ? (
+              <WerewolfPlay
+                room={room}
+                state={state as WerewolfPublicState}
+                priv={privateState as WerewolfPrivateView | null}
+                secret={secret}
+                youId={youId}
+                onSend={act}
+              />
+            ) : (
+              <Play room={room} state={state as MrWhiteState} youId={youId} onSend={act} secret={secret} />
+            ))}
         </motion.div>
       </AnimatePresence>
+
+      {/* Outside the phase transition: remounting it per phase would wipe the
+          open state and the unread count every time the game moves on. */}
+      <ChatPanel
+        messages={messages}
+        youId={youId}
+        canChat={canChat}
+        onSend={(text) => send('chat:send', { text })}
+      />
     </main>
   );
 }

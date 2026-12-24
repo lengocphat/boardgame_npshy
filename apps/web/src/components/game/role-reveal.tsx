@@ -3,13 +3,20 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Eye, EyeOff } from 'lucide-react';
-import type { MrWhiteState, SecretView } from '@party/shared';
+import type { SecretView } from '@party/shared';
 
-const ROLE_COPY = {
+/** Every game's roles share one card, so they share one copy table. */
+const ROLE_COPY: Record<string, { title: string; hint: string }> = {
   CIVILIAN: { title: 'Dân thường', hint: 'Tìm ra kẻ giả mạo.' },
   UNDERCOVER: { title: 'Undercover', hint: 'Từ của bạn hơi khác. Đừng để lộ.' },
   MR_WHITE: { title: 'Mr. White', hint: 'Bạn không có từ nào. Hãy nghe và ứng biến.' },
-} as const;
+  VILLAGER: { title: 'Dân làng', hint: 'Không có phép gì. Chỉ có lý lẽ và một lá phiếu.' },
+  WEREWOLF: { title: 'Sói', hint: 'Mỗi đêm cùng bầy chọn một người. Ban ngày giả làm dân.' },
+  SEER: { title: 'Tiên tri', hint: 'Mỗi đêm soi một người để biết họ có phải Sói không.' },
+  HUNTER: { title: 'Thợ săn', hint: 'Khi chết, bạn được bắn theo một người.' },
+  WITCH: { title: 'Phù thuỷ', hint: 'Một bình cứu và một bình độc, mỗi loại một lần cả ván.' },
+  GUARD: { title: 'Bảo vệ', hint: 'Mỗi đêm che chở một người — không được lặp lại hai đêm liền.' },
+};
 
 /**
  * One face-up colour for every role, deliberately.
@@ -35,7 +42,8 @@ export function RoleReveal({
   onConfirm,
 }: {
   secret: SecretView | null;
-  state: MrWhiteState;
+  /** Any game's state: all this screen needs is who has looked at their card. */
+  state: { revealConfirmed: string[]; order: string[] };
   youId: string;
   onConfirm: () => void;
 }) {

@@ -1,5 +1,6 @@
 import type { GameMeta, GameModule } from './game';
 import { mrWhite } from './games/mr-white';
+import { werewolf } from './games/werewolf';
 
 // The registry is heterogeneous by design: it dispatches state loaded as JSON
 // into whichever module owns it, so the type parameters are erased here and
@@ -9,6 +10,7 @@ type AnyGameModule = GameModule<any, any, any, any>;
 
 const modules: Record<string, AnyGameModule> = {
   [mrWhite.meta.id]: mrWhite,
+  [werewolf.meta.id]: werewolf,
 };
 
 /** Shown in the library but not playable. No module, so they cannot be started. */
@@ -36,18 +38,6 @@ const comingSoon: GameMeta[] = [
     status: 'COMING_SOON',
     gradient: 'from-cyan-400 via-sky-500 to-blue-700',
     emoji: '🎯',
-  },
-  {
-    id: 'werewolf',
-    name: 'Werewolf',
-    tagline: 'The village sleeps.',
-    description: 'Night falls, someone does not wake up, and the accusations begin.',
-    minPlayers: 6,
-    maxPlayers: 20,
-    estimatedMinutes: [20, 40],
-    status: 'COMING_SOON',
-    gradient: 'from-slate-500 via-slate-700 to-zinc-900',
-    emoji: '🐺',
   },
 ];
 

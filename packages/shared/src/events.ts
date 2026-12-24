@@ -104,10 +104,29 @@ export type GuessPayload = z.infer<typeof guessSchema>;
  */
 export interface SecretView {
   sessionId: string;
-  role: 'CIVILIAN' | 'UNDERCOVER' | 'MR_WHITE';
-  /** Null for Mr. White, who is given no word. */
+  /** A role name from whichever game is running. */
+  role: string;
+  /** Null for roles that are given no word — every role outside Mr. White. */
   word: string | null;
 }
+
+/**
+ * Anything else one player may know that the room may not: a wolf's allies, a
+ * seer's reading, the witch's victim. Emitted to `playerChannel(playerId)` only,
+ * and shaped by the running game's `privateView`.
+ */
+export interface PrivateStateView {
+  sessionId: string;
+  state: unknown;
+}
+
+export const nightActionSchema = z.object({
+  act: z.enum(['GUARD', 'WOLF', 'SEER', 'WITCH_SAVE', 'WITCH_POISON', 'WITCH_PASS', 'SHOOT']),
+  /** Null for the acts that take no target, such as the witch passing. */
+  targetId: uuidSchema.nullable().default(null),
+});
+
+export type NightActionPayload = z.infer<typeof nightActionSchema>;
 
 // --------------------------------------------------------------- voice chat
 
@@ -131,7 +150,32 @@ export type VoiceSignal =
   | { kind: 'answer'; sdp: string }
   | { kind: 'ice'; candidate: unknown };
 
+export const chatSendSchema = z.object({
+  text: z.string().trim().min(1, 'Tin nhắn trống.').max(300, 'Tin nhắn tối đa 300 ký tự.'),
+});
+
+export type ChatSendPayload = z.infer<typeof chatSendSchema>;
+
+/**
+ * A chat line. Author and timestamp are stamped by the server from the
+ * authenticated socket — never taken from the payload, which carries only text.
+ */
+export interface ChatMessage {
+  id: string;
+  playerId: string;
+  nickname: string;
+  avatar: string;
+  text: string;
+  at: string;
+}
+
+/** How many recent lines a room keeps for someone who reloads. */
+export const CHAT_HISTORY = 50;
+
 export interface ClientToServerEvents {
+  'chat:send': (payload: ChatSendPayload, ack: Ack) => void;
+  /** Recent lines, for a client that just joined or reloaded. */
+  'chat:history': (payload: Record<string, never>, ack: Ack<ChatMessage[]>) => void;
   /** Opt in to voice. Returns the peers already connected, to dial. */
   'voice:join': (payload: Record<string, never>, ack: Ack<{ peers: string[] }>) => void;
   'voice:leave': (payload: Record<string, never>, ack: Ack) => void;
@@ -150,6 +194,8 @@ export interface ClientToServerEvents {
   'game:clue': (payload: CluePayload, ack: Ack) => void;
   'game:vote': (payload: VotePayload, ack: Ack) => void;
   'game:guess': (payload: GuessPayload, ack: Ack) => void;
+  /** A night move in Werewolf. The server resolves your role from your seat. */
+  'game:night-action': (payload: NightActionPayload, ack: Ack) => void;
   /** Reports an expired deadline. The server re-checks against its own clock. */
   'game:advance': (payload: Record<string, never>, ack: Ack) => void;
   /** Host ends discussion early, or moves past an untimed phase. */
@@ -163,6 +209,8 @@ export interface ClientToServerEvents {
   'room:ready': (payload: ReadyPayload, ack: Ack) => void;
   'room:kick': (payload: KickPayload, ack: Ack) => void;
   'room:settings': (payload: SettingsPayload, ack: Ack) => void;
+  /** Host closes the results screen; everyone lands back in the lobby. */
+  'room:to-lobby': (payload: Record<string, never>, ack: Ack) => void;
   'room:leave': (payload: Record<string, never>, ack: Ack) => void;
 }
 
@@ -171,10 +219,13 @@ export interface ServerToClientEvents {
   'room:state': (room: RoomView) => void;
   /** Your own role and word. Sent to one player, never to a room. */
   'game:secret': (secret: SecretView) => void;
+  /** Your own view of the running game. Sent to one player, never to a room. */
+  'game:private': (payload: PrivateStateView) => void;
   /** The room is gone (host closed it, or it expired). */
   'room:closed': (payload: { reason: string }) => void;
   /** You were removed; the client should navigate away. */
   'room:kicked': () => void;
+  'chat:message': (message: ChatMessage) => void;
   'voice:peer-joined': (payload: { playerId: string }) => void;
   'voice:peer-left': (payload: { playerId: string }) => void;
   'voice:signal': (payload: { from: string; signal: VoiceSignal }) => void;

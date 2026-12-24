@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { resolveServerOrigin } from './socket';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createSession, resolveServerOrigin } from './socket';
 
 /**
  * The rule that decides whether to call the game server directly or go
@@ -44,5 +44,36 @@ describe('resolveServerOrigin', () => {
   it('takes the configured value during server-side rendering', () => {
     // No window: there is no page hostname to compare against yet.
     expect(resolveServerOrigin('http://localhost:4000', undefined)).toBe('http://localhost:4000');
+  });
+});
+
+/**
+ * Opening the Next dev server directly from another device skips the proxy, so
+ * `/api/session` lands on Next and comes back as an HTML 404. The old code fed
+ * that straight to `response.json()`, and the only thing the player saw was a
+ * `<!DOCTYPE` parse error naming neither the cause nor the cure.
+ */
+describe('createSession against the wrong origin', () => {
+  function reply(body: string, type: string, status = 200) {
+    vi.stubGlobal('fetch', async () =>
+      new Response(body, { status, headers: { 'content-type': type } }),
+    );
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('explains an HTML response instead of failing to parse it', async () => {
+    reply('<!DOCTYPE html><p>404</p>', 'text/html; charset=utf-8', 404);
+    await expect(createSession('Phát', '🦖')).rejects.toThrow(/HTML chứ không phải JSON[^]*8080/);
+  });
+
+  it('still surfaces a real error from the game server', async () => {
+    reply(JSON.stringify({ error: 'Tên phải có ít nhất 2 ký tự.' }), 'application/json', 400);
+    await expect(createSession('a', '🦖')).rejects.toThrow('Tên phải có ít nhất 2 ký tự.');
+  });
+
+  it('accepts a good response', async () => {
+    reply(JSON.stringify({ session: { playerId: 'x' } }), 'application/json');
+    await expect(createSession('Phát', '🦖')).resolves.toBeUndefined();
   });
 });

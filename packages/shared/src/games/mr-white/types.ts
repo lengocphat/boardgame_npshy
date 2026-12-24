@@ -1,3 +1,5 @@
+import type { BaseState } from '../../game';
+
 export type Role = 'CIVILIAN' | 'UNDERCOVER' | 'MR_WHITE';
 
 export type Phase =
@@ -69,7 +71,7 @@ export interface GoldenGuess {
   correct: boolean | null;
 }
 
-export interface MrWhiteState {
+export interface MrWhiteState extends BaseState {
   phase: Phase;
   round: number;
   /** ISO timestamp the current phase auto-advances at, or null for untimed. */

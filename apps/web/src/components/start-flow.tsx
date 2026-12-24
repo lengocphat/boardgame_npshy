@@ -38,7 +38,7 @@ export function StartFlow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const playableId = games.find((g) => g.status === 'AVAILABLE')?.id;
+  const playable = games.filter((g) => g.status === 'AVAILABLE');
 
   /**
    * The random avatar is picked here rather than in `useState`: a random value
@@ -81,8 +81,14 @@ export function StartFlow({
       <div className="flex flex-wrap justify-center gap-3">
         <button
           type="button"
-          disabled={!playableId}
-          onClick={() => playableId && openSheet({ kind: 'CREATE', gameId: playableId })}
+          disabled={playable.length === 0}
+          // With more than one game there is no sensible default, so this sends
+          // the host to the library rather than silently picking the first.
+          onClick={() =>
+            playable.length === 1
+              ? openSheet({ kind: 'CREATE', gameId: playable[0].id })
+              : document.getElementById('games')?.scrollIntoView({ behavior: 'smooth' })
+          }
           className="flex items-center gap-2 rounded-2xl bg-linear-to-r from-neon-purple to-neon-pink px-7 py-4 text-lg font-bold shadow-lg shadow-neon-purple/25 transition hover:brightness-115 active:scale-[0.98]"
         >
           <Plus size={20} aria-hidden />

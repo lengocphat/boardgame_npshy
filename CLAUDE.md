@@ -1,8 +1,8 @@
 # Architecture and conventions
 
-A self-hosted real-time multiplayer party game platform. First playable game:
-Mr. White (Undercover). See "Adding a second game" for what is genuinely shared
-and what is not.
+A self-hosted real-time multiplayer party game platform. Two playable games:
+Mr. White (Undercover) and Werewolf. See "Adding a third game" for what is
+genuinely shared and what is not.
 
 ## Stack
 
@@ -52,6 +52,10 @@ connects as one privileged role. Therefore:
   channel. `getRoomView` reads only `room_players` and `publicState`.
 - `word_pairs` is never sent to a client: the pairing lets an Undercover derive
   the civilian word from their own.
+- A game whose running state holds secrets (Werewolf's night) implements
+  `publicView` to strip them before the broadcast and `privateView` to hand each
+  player only their own slice. `public_state` is stored whole and published
+  filtered — never the other way round.
 - `game.integration.test.ts` scans every broadcast every player receives for
   secret words and role strings. Keep that test passing.
 
@@ -67,38 +71,52 @@ The engine lives in `shared` rather than server-only deliberately: the *rules*
 are not secret, only the *data* is. Sharing it lets the client validate settings
 and render phases with the same code the server decides with.
 
-## Adding a second game
+## Adding a third game
 
-Read this before believing the registry makes games pluggable. It does, at the
-metadata and engine level. Three layers are still written for Mr. White.
+Adding Werewolf forced the seams open. What is generic now is generic because
+two games use it, not because it was designed ahead of a second example.
 
-**Already generic — reuse as is:**
+**Generic — reuse as is:**
 
 - Rooms, seats, join codes, presence, host migration, kick (`repositories/rooms.ts`)
-- Guest identity and the socket handshake
-- Voice chat and its signalling
+- Returning to the lobby after a game. `room:to-lobby` (host only) sets
+  `game_sessions.archived_at`; the row stays for statistics, audit and the
+  word-repeat check, it just stops being the room's current session, so
+  `getRoomView` reports none and every client renders the lobby again.
+- Guest identity and the socket handshake; voice chat and its signalling
+- Room chat (`chat:send` / `chat:history` / `chat:message`). Author and time are
+  stamped from the socket, and the recent-lines buffer lives in memory in
+  `socket.ts` — no table, so a restart drops it. While a game is running,
+  `canSpeak()` refuses a send from anyone outside `state.alive`: reading stays
+  open to the dead, speaking does not. It reads `BaseState`, so it covers any
+  game without knowing which one is playing.
 - `GameModule`, `registry.ts`, the game library UI
-- The action-log + snapshot persistence shape, and `withLiveSession`'s row lock
+- `repositories/games.ts` end to end: it is typed to `BaseState` — the fields
+  the platform itself reads — and dispatches everything else through the module.
+  Ballots, the session row lock, the action log, deadlines and statistics are
+  shared.
+- Which phases may be skipped is **not** a list in the server. `advance()` asks
+  the reducer and treats an unchanged state as "nothing to advance".
+- `game:vote`, `game:reveal-confirm`, `game:advance`, `game:next` are shared
+  events. `game:clue` / `game:guess` are Mr. White's; `game:night-action` is
+  Werewolf's. A third game adds its own.
 
-**Written for Mr. White — a second game must extend, not inherit:**
+**Still per game — a third game writes its own:**
 
-- `socket.ts` registers `game:clue`, `game:vote`, `game:guess`,
-  `game:reveal-confirm`. Those are Mr. White moves, not platform events. Another
-  game needs its own, or the contract needs a generic `game:action` carrying a
-  game-specific payload the module validates.
-- `repositories/games.ts` is typed to `MrWhiteState` / `MrWhiteAction`
-  throughout, and `startGame` resolves a word pair — a Mr. White concept — by
-  writing it into `settings.customPair`. Generalising means moving the
-  "prepare a secret" step into `GameModule`.
-- `room-view.tsx` switches on Mr. White phase names (`ROLE_REVEAL`,
-  `GAME_OVER`) to pick a screen. A second game needs its own screen map.
-- `finalise()` writes a Mr. White-shaped result payload and the role counters in
-  `player_statistics`.
+- Its screens. `room-view.tsx` branches on `room.gameId`, and `lobby.tsx`
+  branches for the settings panel. There is no screen registry; two branches did
+  not justify one.
+- The two leftover Mr. White specifics in `games.ts`, both commented as
+  shortcuts: `resolveSettings()` picks a word pair, and `finalise()` writes the
+  `as_civilian` / `as_undercover` counters. Move them into `GameModule` when a
+  third game needs the same shape, not before.
 
-**The cheapest honest path** is to add the second game alongside, let the
-duplication show where the real seam is, and extract only what both games
-actually share. Generalising the dispatch layer from a single example tends to
-produce an abstraction that fits neither.
+**Secrets that live while the game runs** are the one thing worth reading
+`games/werewolf/` for. `publicView` and `privateView` are optional `GameModule`
+hooks: the snapshot keeps the whole state (so the reducer stays pure and the
+session stays one row), `getRoomView` strips it before broadcasting, and
+`publish()` hands each player their own slice on `game:private`. Mr. White
+implements neither, because everything it hides was dealt at setup.
 
 ## State and persistence
 

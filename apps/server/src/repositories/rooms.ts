@@ -55,6 +55,8 @@ export async function getRoomView(roomId: string): Promise<RoomView> {
       // GAME_OVER vanish the moment it was written, dropping players straight
       // back to the lobby. The room's own status still governs joining.
       sessions: {
+        // Archived means the host has already sent the room back to the lobby.
+        where: { archivedAt: null },
         orderBy: { startedAt: 'desc' },
         take: 1,
         select: { id: true, phase: true, round: true, publicState: true },
@@ -66,7 +68,12 @@ export async function getRoomView(roomId: string): Promise<RoomView> {
 
   const game = requireGame(room.gameId);
   const now = Date.now();
-  const session = room.sessions[0] ?? null;
+  const row = room.sessions[0] ?? null;
+  // A game whose *running* state holds secrets gets to strip them here. This
+  // is the last gate before the payload goes to every member of the room.
+  const session = row
+    ? { ...row, publicState: game.publicView?.(row.publicState) ?? row.publicState }
+    : null;
 
   return {
     id: room.id,
@@ -213,28 +220,17 @@ async function refreshRoleRecommendation(roomId: string): Promise<void> {
   if (seated === 0) return;
 
   const game = requireGame(room.gameId);
-  const recommended = game.defaultSettings(seated) as {
-    undercovers: number;
-    mrWhites: number;
-  };
+  const keys = game.rosterSettingKeys ?? [];
+  if (keys.length === 0) return;
 
-  if (
-    settings.undercovers === recommended.undercovers &&
-    settings.mrWhites === recommended.mrWhites
-  ) {
-    return;
-  }
+  const recommended = game.defaultSettings(seated) as Record<string, unknown>;
+  const next = { ...settings };
+  for (const key of keys) next[key] = recommended[key];
 
-  await db.room.update({
-    where: { id: roomId },
-    data: {
-      settings: {
-        ...settings,
-        undercovers: recommended.undercovers,
-        mrWhites: recommended.mrWhites,
-      } as object,
-    },
-  });
+  // Compared as JSON because a role split can be a nested object.
+  if (JSON.stringify(next) === JSON.stringify(settings)) return;
+
+  await db.room.update({ where: { id: roomId }, data: { settings: next as object } });
 }
 
 /** Throws unless the player currently holds a seat in the room. */
@@ -282,6 +278,10 @@ export async function kickPlayer(hostId: string, roomId: string, targetId: strin
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export async function updateSettings(
   hostId: string,
   roomId: string,
@@ -294,12 +294,22 @@ export async function updateSettings(
 
   // Merged, not replaced: a settings form sends only the fields it edits, and
   // replacing wholesale would silently drop scoring values and language.
+  //
+  // One level deep, because a nested block is edited a key at a time too. Two
+  // taps on different role counters inside one round trip would otherwise race,
+  // and the second would clobber the first with the counts it had read before.
   const current = (await db.room.findUniqueOrThrow({
     where: { id: roomId },
     select: { settings: true },
   })).settings as Record<string, unknown>;
-  const merged = { ...current, ...settings };
-  if ('undercovers' in settings || 'mrWhites' in settings) merged.rolesPinned = true;
+
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(settings)) {
+    const before = current[key];
+    merged[key] = isPlainObject(before) && isPlainObject(value) ? { ...before, ...value } : value;
+  }
+  // Touching a role count is the host's explicit override; stop re-deriving it.
+  if ((game.rosterSettingKeys ?? []).some((key) => key in settings)) merged.rolesPinned = true;
 
   // null, not the current headcount: a host configures the room while friends
   // are still arriving, and checking roles against a roster of one would reject

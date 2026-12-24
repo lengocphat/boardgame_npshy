@@ -1,7 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { MrWhiteState, RoomView, SecretView, SessionView } from '@party/shared';
+import {
+  CHAT_HISTORY,
+  type ChatMessage,
+  type PrivateStateView,
+  type RoomView,
+  type SecretView,
+  type SessionView,
+} from '@party/shared';
 import { ask, getSocket } from '@/lib/socket';
 
 export interface RoomConnection {
@@ -10,7 +17,15 @@ export interface RoomConnection {
   you: SessionView | null;
   /** This player's own role and word. Never present for anyone else. */
   secret: SecretView | null;
-  state: MrWhiteState | null;
+  /**
+   * The public snapshot. Cast to the running game's own state by the screen
+   * that renders it — this hook is shared by every game.
+   */
+  state: unknown;
+  /** What only this player may see of the running game, if anything. */
+  privateState: unknown;
+  /** Room chat, oldest first. */
+  messages: ChatMessage[];
   connected: boolean;
   error: string | null;
   kicked: boolean;
@@ -29,6 +44,8 @@ export function useRoom(roomId: string): RoomConnection {
   const [room, setRoom] = useState<RoomView | null>(null);
   const [you, setYou] = useState<SessionView | null>(null);
   const [secret, setSecret] = useState<SecretView | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [privateState, setPrivateState] = useState<unknown>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kicked, setKicked] = useState(false);
@@ -38,6 +55,11 @@ export function useRoom(roomId: string): RoomConnection {
 
     const onState = (view: RoomView) => setRoom(view);
     const onSecret = (next: SecretView) => setSecret(next);
+    // Capped client-side too: the server only keeps the tail, but a long
+    // session would otherwise accumulate every line ever sent.
+    const onChat = (message: ChatMessage) =>
+      setMessages((current) => [...current, message].slice(-CHAT_HISTORY * 4));
+    const onPrivate = (next: PrivateStateView) => setPrivateState(next.state);
     const onKicked = () => setKicked(true);
 
     // Resubscribing on every connect also covers reconnects, so a dropped
@@ -55,6 +77,10 @@ export function useRoom(roomId: string): RoomConnection {
           setRoom(view);
           // A game may already be running; ask for our own secret again.
           if (view.session) void ask('game:resend-secret').catch(() => {});
+          // Only after watching: the server resolves which room an action is
+          // for from this socket's subscription, which `room:watch` is what
+          // establishes. Asking in parallel races it and comes back refused.
+          ask<ChatMessage[]>('chat:history').then(setMessages).catch(() => {});
         })
         .catch((cause: Error) => setError(cause.message));
     };
@@ -64,6 +90,8 @@ export function useRoom(roomId: string): RoomConnection {
     socket.on('connect_error', (cause: Error) => setError(cause.message));
     socket.on('room:state', onState);
     socket.on('game:secret', onSecret);
+    socket.on('chat:message', onChat);
+    socket.on('game:private', onPrivate);
     socket.on('room:kicked', onKicked);
 
     // The socket does not auto-connect, so a direct load of /room/<id> (a
@@ -75,6 +103,8 @@ export function useRoom(roomId: string): RoomConnection {
       socket.off('connect', subscribe);
       socket.off('room:state', onState);
       socket.off('game:secret', onSecret);
+      socket.off('chat:message', onChat);
+      socket.off('game:private', onPrivate);
       socket.off('room:kicked', onKicked);
     };
   }, [roomId]);
@@ -91,13 +121,15 @@ export function useRoom(roomId: string): RoomConnection {
     }
   }, []);
 
-  const state = (room?.session?.publicState as MrWhiteState | undefined) ?? null;
+  const state = room?.session?.publicState ?? null;
 
   return {
     room,
     you,
     secret,
     state,
+    messages,
+    privateState,
     connected,
     error,
     kicked,

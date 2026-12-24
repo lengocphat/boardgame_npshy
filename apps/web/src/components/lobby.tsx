@@ -14,6 +14,15 @@ interface Category {
   counts: Record<string, number>;
 }
 
+/** The roles a Werewolf host sets a count for; the rest of the table is villagers. */
+const WEREWOLF_ROLES = [
+  { key: 'WEREWOLF', label: 'Sói' },
+  { key: 'SEER', label: 'Tiên tri' },
+  { key: 'GUARD', label: 'Bảo vệ' },
+  { key: 'WITCH', label: 'Phù thuỷ' },
+  { key: 'HUNTER', label: 'Thợ săn' },
+] as const;
+
 interface LobbyProps {
   room: RoomView;
   youId: string;
@@ -27,8 +36,11 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
 
   const game = getGame(room.gameId);
   const isHost = room.hostId === youId;
+  const isWerewolf = room.gameId === 'werewolf';
   const me = room.players.find((p) => p.playerId === youId);
   const settings = room.settings as {
+    roles?: Record<string, number>;
+    nightSeconds?: number;
     undercovers?: number;
     mrWhites?: number;
     descriptionSeconds?: number;
@@ -38,6 +50,8 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
     lang?: string;
   };
   const lang = settings.lang ?? 'vi';
+  const roles = settings.roles ?? {};
+  const totalSpecialRoles = WEREWOLF_ROLES.reduce((sum, { key }) => sum + (roles[key] ?? 0), 0);
   // Empty means "all", which is how the server reads it when picking a pair.
   const chosen = settings.categories ?? [];
 
@@ -49,7 +63,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
   async function openSettings() {
     const opening = !showSettings;
     setShowSettings(opening);
-    if (!opening || categories) return;
+    if (!opening || categories || isWerewolf) return;
     try {
       const body = await apiGet<{ categories: Category[] }>('/api/categories');
       setCategories(body.categories);
@@ -192,7 +206,9 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
               Cài đặt
             </span>
             <span className="text-sm text-white/50">
-              {settings.undercovers ?? 0} Undercover · {settings.mrWhites ?? 0} Mr. White
+              {isWerewolf
+                ? `${settings.roles?.WEREWOLF ?? 0} Sói · ${room.players.length - totalSpecialRoles} Dân`
+                : `${settings.undercovers ?? 0} Undercover · ${settings.mrWhites ?? 0} Mr. White`}
             </span>
           </button>
 
@@ -204,31 +220,71 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                <div className="mt-4 grid grid-cols-2 gap-4">
-                  <Counter
-                    label="Undercover"
-                    value={settings.undercovers ?? 0}
-                    onChange={(value) => onSend('room:settings', { settings: { undercovers: value } })}
-                  />
-                  <Counter
-                    label="Mr. White"
-                    value={settings.mrWhites ?? 0}
-                    onChange={(value) => onSend('room:settings', { settings: { mrWhites: value } })}
-                  />
-                </div>
-                <p className="mt-3 text-xs text-white/45">
-                  Số dân thường phải nhiều hơn tổng số Undercover và Mr. White.
-                </p>
+                {isWerewolf ? (
+                  <>
+                    <div className="mt-4 grid grid-cols-2 gap-4">
+                      {WEREWOLF_ROLES.map(({ key, label }) => (
+                        <Counter
+                          key={key}
+                          label={label}
+                          value={settings.roles?.[key] ?? 0}
+                          onChange={(value) =>
+                            // Only the counter that moved: the server merges a
+                            // nested block key by key, so two quick taps on
+                            // different roles cannot clobber each other.
+                            onSend('room:settings', { settings: { roles: { [key]: value } } })
+                          }
+                        />
+                      ))}
+                    </div>
+                    <p className="mt-3 text-xs text-white/45">
+                      Còn lại là Dân làng ({Math.max(0, room.players.length - totalSpecialRoles)}{' '}
+                      người). Phe dân phải đông hơn phe Sói.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-4 grid grid-cols-2 gap-4">
+                      <Counter
+                        label="Undercover"
+                        value={settings.undercovers ?? 0}
+                        onChange={(value) =>
+                          onSend('room:settings', { settings: { undercovers: value } })
+                        }
+                      />
+                      <Counter
+                        label="Mr. White"
+                        value={settings.mrWhites ?? 0}
+                        onChange={(value) =>
+                          onSend('room:settings', { settings: { mrWhites: value } })
+                        }
+                      />
+                    </div>
+                    <p className="mt-3 text-xs text-white/45">
+                      Số dân thường phải nhiều hơn tổng số Undercover và Mr. White.
+                    </p>
+                  </>
+                )}
 
                 <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-4">
                   <p className="text-sm font-medium text-white/70">Thời gian</p>
-                  <Seconds
-                    label="Mô tả"
-                    value={settings.descriptionSeconds ?? 45}
-                    onChange={(value) =>
-                      onSend('room:settings', { settings: { descriptionSeconds: value } })
-                    }
-                  />
+                  {isWerewolf ? (
+                    <Seconds
+                      label="Mỗi lượt đêm"
+                      value={settings.nightSeconds ?? 40}
+                      onChange={(value) =>
+                        onSend('room:settings', { settings: { nightSeconds: value } })
+                      }
+                    />
+                  ) : (
+                    <Seconds
+                      label="Mô tả"
+                      value={settings.descriptionSeconds ?? 45}
+                      onChange={(value) =>
+                        onSend('room:settings', { settings: { descriptionSeconds: value } })
+                      }
+                    />
+                  )}
                   <Seconds
                     label="Thảo luận"
                     value={settings.discussionSeconds ?? 120}
@@ -248,6 +304,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                   </p>
                 </div>
 
+                {!isWerewolf && (
                 <div className="mt-5 border-t border-white/10 pt-4">
                   <p className="mb-2 text-sm font-medium text-white/70">
                     Thể loại từ{' '}
@@ -282,6 +339,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                     <p className="text-xs text-white/40">Đang tải thể loại…</p>
                   )}
                 </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
