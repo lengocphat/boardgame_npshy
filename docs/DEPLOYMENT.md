@@ -201,6 +201,16 @@ The server container applies `prisma migrate deploy` on boot, so a fresh VPS
 needs no manual migration step. With more than one server instance, run the
 migration once out of band instead so two containers do not race the lock.
 
+Seeding the word pairs is the one manual step:
+
+```bash
+docker compose exec server sh -c "cd apps/server && npx tsx prisma/seed.ts"
+```
+
+Not `npm run db:seed` — that script passes `--env-file=../../.env`, and the root
+`.env` is never copied into the image, so Node exits with `.env: not found`.
+Compose supplies `DATABASE_URL` as a real environment variable instead.
+
 ### Moving the database from local to the VPS
 
 ```bash
