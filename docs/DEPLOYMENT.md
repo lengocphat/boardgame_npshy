@@ -12,7 +12,7 @@ Requires Node 20+ and a PostgreSQL 14 database.
 cp .env.example .env     # then set DATABASE_URL
 npm install
 npm run db:migrate       # creates the schema
-npm run db:seed          # 117 word pairs
+npm run db:seed          # 848 word pairs across 8 categories
 npm run dev              # web :3000, server :4000
 ```
 
