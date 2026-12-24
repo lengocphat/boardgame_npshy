@@ -97,6 +97,11 @@ services:
     profiles: ['turn']
     restart: unless-stopped
     network_mode: host # TURN must see real client addresses to relay correctly.
+    # The image runs as `nobody`, which cannot read certbot's 0700 live/ and
+    # 0600 privkey.pem. Root inside this container is the smaller evil: the
+    # alternative is loosening those permissions on the host, where every local
+    # user would gain the private key.
+    user: root
     volumes:
       - ./infra/coturn.conf:/etc/coturn/turnserver.conf:ro
       # Reuses the certbot certificate already issued for the site, so turns://
