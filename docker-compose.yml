@@ -99,6 +99,9 @@ services:
     network_mode: host # TURN must see real client addresses to relay correctly.
     volumes:
       - ./infra/coturn.conf:/etc/coturn/turnserver.conf:ro
+      # Reuses the certbot certificate already issued for the site, so turns://
+      # works without a second certificate to renew.
+      - /etc/letsencrypt:/etc/letsencrypt:ro
     # Host-specific values as flags rather than a templated file: the alpine
     # image has no envsubst.
     #
@@ -110,6 +113,10 @@ services:
       - --static-auth-secret=${TURN_SECRET:-}
       - --external-ip=${TURN_PUBLIC_IP:-}
       - --realm=${TURN_REALM:-party-boardgame}
+      # Unset TURN_DOMAIN leaves a path that does not exist: coturn warns, drops
+      # TLS, and keeps serving plain turn: on 3478.
+      - --cert=/etc/letsencrypt/live/${TURN_DOMAIN:-unset}/fullchain.pem
+      - --pkey=/etc/letsencrypt/live/${TURN_DOMAIN:-unset}/privkey.pem
 
 volumes:
   pgdata:
