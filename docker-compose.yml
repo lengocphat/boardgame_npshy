@@ -101,9 +101,14 @@ services:
       - ./infra/coturn.conf:/etc/coturn/turnserver.conf:ro
     # Host-specific values as flags rather than a templated file: the alpine
     # image has no envsubst.
+    #
+    # Deliberately `:-` and not `:?`: Compose interpolates every service before
+    # it filters by profile, so a required-variable guard here would break plain
+    # `docker compose up` for everyone who never enables TURN. Left empty,
+    # coturn refuses to start and says so in its own log.
     command:
-      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET when enabling the turn profile}
-      - --external-ip=${TURN_PUBLIC_IP:?set TURN_PUBLIC_IP to this host's public IP}
+      - --static-auth-secret=${TURN_SECRET:-}
+      - --external-ip=${TURN_PUBLIC_IP:-}
       - --realm=${TURN_REALM:-party-boardgame}
 
 volumes:
