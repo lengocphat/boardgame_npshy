@@ -128,6 +128,20 @@ export const nightActionSchema = z.object({
 
 export type NightActionPayload = z.infer<typeof nightActionSchema>;
 
+/**
+ * Every move a Cờ Tỉ Phú player makes on their own turn, as one event — the
+ * same shape as `game:night-action`, for the same reason: six near-identical
+ * handlers differing only in a verb are worse than one enum the server switches
+ * on. Whose turn it is comes from the snapshot, never from the payload.
+ */
+export const monopolyMoveSchema = z.object({
+  act: z.enum(['ROLL', 'PAY_BAIL', 'BUY', 'BUILD', 'SELL', 'END_TURN']),
+  /** Board index, required by BUILD and SELL and ignored by the rest. */
+  tile: z.number().int().min(0).max(39).nullable().default(null),
+});
+
+export type MonopolyMovePayload = z.infer<typeof monopolyMoveSchema>;
+
 // --------------------------------------------------------------- voice chat
 
 /**
@@ -196,6 +210,8 @@ export interface ClientToServerEvents {
   'game:guess': (payload: GuessPayload, ack: Ack) => void;
   /** A night move in Werewolf. The server resolves your role from your seat. */
   'game:night-action': (payload: NightActionPayload, ack: Ack) => void;
+  /** A turn move in Cờ Tỉ Phú. Refused unless the snapshot says it is your turn. */
+  'game:move': (payload: MonopolyMovePayload, ack: Ack) => void;
   /** Reports an expired deadline. The server re-checks against its own clock. */
   'game:advance': (payload: Record<string, never>, ack: Ack) => void;
   /** Host ends discussion early, or moves past an untimed phase. */

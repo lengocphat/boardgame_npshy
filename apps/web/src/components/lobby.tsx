@@ -37,6 +37,11 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
   const game = getGame(room.gameId);
   const isHost = room.hostId === youId;
   const isWerewolf = room.gameId === 'werewolf';
+  // Spyfall deals exactly one spy, so it has no role counters and no word
+  // categories — only the two clocks.
+  const isSpyfall = room.gameId === 'spyfall';
+  // Cờ Tỉ Phú deals no roles and no words: money and clocks are all it has.
+  const isMonopoly = room.gameId === 'monopoly';
   const me = room.players.find((p) => p.playerId === youId);
   const settings = room.settings as {
     roles?: Record<string, number>;
@@ -48,6 +53,10 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
     votingSeconds?: number;
     categories?: string[];
     lang?: string;
+    startingCash?: number;
+    salary?: number;
+    maxRounds?: number;
+    turnSeconds?: number;
   };
   const lang = settings.lang ?? 'vi';
   const roles = settings.roles ?? {};
@@ -63,7 +72,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
   async function openSettings() {
     const opening = !showSettings;
     setShowSettings(opening);
-    if (!opening || categories || isWerewolf) return;
+    if (!opening || categories || isWerewolf || isSpyfall || isMonopoly) return;
     try {
       const body = await apiGet<{ categories: Category[] }>('/api/categories');
       setCategories(body.categories);
@@ -206,9 +215,13 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
               Cài đặt
             </span>
             <span className="text-sm text-white/50">
-              {isWerewolf
-                ? `${settings.roles?.WEREWOLF ?? 0} Sói · ${room.players.length - totalSpecialRoles} Dân`
-                : `${settings.undercovers ?? 0} Undercover · ${settings.mrWhites ?? 0} Mr. White`}
+              {isMonopoly
+                ? `$${settings.startingCash ?? 1500} · ${settings.maxRounds ? `${settings.maxRounds} vòng` : 'đến khi còn một người'}`
+                : isSpyfall
+                ? '1 Điệp viên'
+                : isWerewolf
+                  ? `${settings.roles?.WEREWOLF ?? 0} Sói · ${room.players.length - totalSpecialRoles} Dân`
+                  : `${settings.undercovers ?? 0} Undercover · ${settings.mrWhites ?? 0} Mr. White`}
             </span>
           </button>
 
@@ -220,7 +233,14 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                {isWerewolf ? (
+                {isMonopoly ? (
+                  <MonopolySettings settings={settings} onSend={onSend} />
+                ) : isSpyfall ? (
+                  <p className="mt-4 text-xs text-white/45">
+                    Luôn có đúng một Điệp viên. Cả bàn thấy danh sách địa điểm, chỉ Điệp viên không
+                    biết đang ở đâu.
+                  </p>
+                ) : isWerewolf ? (
                   <>
                     <div className="mt-4 grid grid-cols-2 gap-4">
                       {WEREWOLF_ROLES.map(({ key, label }) => (
@@ -266,9 +286,10 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                   </>
                 )}
 
+                {!isMonopoly && (
                 <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-4">
                   <p className="text-sm font-medium text-white/70">Thời gian</p>
-                  {isWerewolf ? (
+                  {isSpyfall ? null : isWerewolf ? (
                     <Seconds
                       label="Mỗi lượt đêm"
                       value={settings.nightSeconds ?? 40}
@@ -286,7 +307,7 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                     />
                   )}
                   <Seconds
-                    label="Thảo luận"
+                    label={isSpyfall ? 'Hỏi đáp' : 'Thảo luận'}
                     value={settings.discussionSeconds ?? 120}
                     onChange={(value) =>
                       onSend('room:settings', { settings: { discussionSeconds: value } })
@@ -303,8 +324,9 @@ export function Lobby({ room, youId, onSend }: LobbyProps) {
                     Từ 10 đến 600 giây, hoặc 0 để tắt đồng hồ (chủ phòng tự bấm tiếp).
                   </p>
                 </div>
+                )}
 
-                {!isWerewolf && (
+                {!isWerewolf && !isSpyfall && !isMonopoly && (
                 <div className="mt-5 border-t border-white/10 pt-4">
                   <p className="mb-2 text-sm font-medium text-white/70">
                     Thể loại từ{' '}
@@ -426,6 +448,108 @@ function Seconds({
       >
         +
       </button>
+    </div>
+  );
+}
+
+/** One control for the four numbers Cờ Tỉ Phú exposes; each has its own range. */
+function Stepper({
+  label,
+  value,
+  min,
+  max,
+  step,
+  format,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  const next = (delta: number) => Math.min(max, Math.max(min, value + delta * step));
+
+  return (
+    <div className="flex items-center gap-3">
+      <span className="flex-1 text-sm text-white/70">{label}</span>
+      <button
+        type="button"
+        aria-label={`Giảm ${label}`}
+        disabled={value <= min}
+        onClick={() => onChange(next(-1))}
+        className="size-9 rounded-lg bg-white/5 text-lg transition enabled:hover:bg-white/10 disabled:opacity-30"
+      >
+        −
+      </button>
+      <span className="w-20 text-center font-mono text-sm font-bold">{format(value)}</span>
+      <button
+        type="button"
+        aria-label={`Tăng ${label}`}
+        disabled={value >= max}
+        onClick={() => onChange(next(1))}
+        className="size-9 rounded-lg bg-white/5 text-lg transition enabled:hover:bg-white/10 disabled:opacity-30"
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+function MonopolySettings({
+  settings,
+  onSend,
+}: {
+  settings: { startingCash?: number; salary?: number; maxRounds?: number; turnSeconds?: number };
+  onSend: LobbyProps['onSend'];
+}) {
+  const set = (key: string, value: number) =>
+    onSend('room:settings', { settings: { [key]: value } });
+
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      <Stepper
+        label="Tiền khởi điểm"
+        value={settings.startingCash ?? 1500}
+        min={500}
+        max={5000}
+        step={100}
+        format={(v) => `$${v}`}
+        onChange={(v) => set('startingCash', v)}
+      />
+      <Stepper
+        label="Lương qua Ô Xuất Phát"
+        value={settings.salary ?? 200}
+        min={0}
+        max={1000}
+        step={50}
+        format={(v) => `$${v}`}
+        onChange={(v) => set('salary', v)}
+      />
+      <Stepper
+        label="Giới hạn vòng"
+        value={settings.maxRounds ?? 20}
+        min={0}
+        max={200}
+        step={5}
+        format={(v) => (v === 0 ? 'Không' : String(v))}
+        onChange={(v) => set('maxRounds', v)}
+      />
+      <Stepper
+        label="Mỗi lượt"
+        value={settings.turnSeconds ?? 90}
+        min={0}
+        max={300}
+        step={15}
+        format={(v) => (v === 0 ? 'Tắt' : `${v}s`)}
+        onChange={(v) => set('turnSeconds', v)}
+      />
+      <p className="text-xs text-white/45">
+        Hết giới hạn vòng thì người giàu nhất thắng. Để 0 là chơi đến khi chỉ còn một người chưa
+        phá sản.
+      </p>
     </div>
   );
 }

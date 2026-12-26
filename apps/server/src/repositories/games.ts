@@ -251,8 +251,10 @@ async function commitState(
     },
   });
 
-  // Keep the public per-player rows in step with the snapshot.
-  for (const playerId of Object.keys(secrets)) {
+  // Keep the public per-player rows in step with the snapshot. Driven by
+  // `order` rather than the secrets map, because a game may deal no secrets at
+  // all — Cờ Tỉ Phú hides nothing, and these rows must still be written.
+  for (const playerId of next.order) {
     await tx.gamePlayer.updateMany({
       where: { sessionId: session.id, playerId },
       data: { isAlive: next.alive.includes(playerId), score: next.scores[playerId] ?? 0 },
@@ -277,8 +279,7 @@ async function finalise(
 ): Promise<void> {
   const game = requireGame(session.gameId);
   const winners = new Set(
-    game.winners?.(state, secrets) ??
-      Object.keys(secrets).filter((id) => (state.scores[id] ?? 0) > 0),
+    game.winners?.(state, secrets) ?? state.order.filter((id) => (state.scores[id] ?? 0) > 0),
   );
 
   await tx.gameResult.create({
@@ -303,12 +304,13 @@ async function finalise(
   // The per-role counters are Mr. White's own columns. `player_statistics` has
   // no UI yet, so a second game gets the generic rows and nothing more.
   const isMrWhite = session.gameId === mrWhite.meta.id;
-  for (const [playerId, secret] of Object.entries(secrets)) {
+  for (const playerId of state.order) {
+    const role = secrets[playerId]?.role;
     const won = winners.has(playerId);
     const roleCounters = {
-      asCivilian: isMrWhite && secret.role === 'CIVILIAN' ? 1 : 0,
-      asUndercover: isMrWhite && secret.role === 'UNDERCOVER' ? 1 : 0,
-      asMrWhite: isMrWhite && secret.role === 'MR_WHITE' ? 1 : 0,
+      asCivilian: isMrWhite && role === 'CIVILIAN' ? 1 : 0,
+      asUndercover: isMrWhite && role === 'UNDERCOVER' ? 1 : 0,
+      asMrWhite: isMrWhite && role === 'MR_WHITE' ? 1 : 0,
       mrWhiteGuessWins: isMrWhite && state.winner === 'MR_WHITE' && won ? 1 : 0,
     };
     await tx.playerStatistics.upsert({

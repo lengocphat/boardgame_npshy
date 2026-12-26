@@ -4,16 +4,25 @@ import { useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
-import type { MrWhiteState, WerewolfPrivateView, WerewolfPublicState } from '@party/shared';
+import type {
+  MonopolyState,
+  MrWhiteState,
+  SpyfallState,
+  WerewolfPrivateView,
+  WerewolfPublicState,
+} from '@party/shared';
 import { useRoom } from '@/hooks/use-room';
 import { useVoice } from '@/hooks/use-voice';
 import { VoiceBar } from './voice-bar';
 import { ChatPanel } from './chat-panel';
 import { Lobby } from './lobby';
 import { RoleReveal } from './game/role-reveal';
-import { Play } from './game/play';
+import { Play, nameOf } from './game/play';
 import { Results } from './game/results';
 import { WerewolfPlay, WerewolfResults } from './werewolf/play';
+import { SpyfallPlay } from './spyfall/play';
+import { MonopolyPlay } from './monopoly/play';
+import { MonopolyResults } from './monopoly/results';
 
 /**
  * Routes the room to the right screen for its current phase.
@@ -92,6 +101,8 @@ export function RoomView({ roomId }: { roomId: string }) {
   const phase = (state as { phase?: string } | null)?.phase;
   const started = Boolean(state);
   const isWerewolf = room.gameId === 'werewolf';
+  const isSpyfall = room.gameId === 'spyfall';
+  const isMonopoly = room.gameId === 'monopoly';
 
   // Mirrors the server rule: the lobby and the results screen are open to
   // everyone, and while a game runs only the living may speak. The server is
@@ -106,7 +117,7 @@ export function RoomView({ roomId }: { roomId: string }) {
       <VoiceBar
         voice={voice}
         peerCount={room.players.length}
-        nameOf={(id) => room.players.find((p) => p.playerId === id)?.nickname ?? 'Ai đó'}
+        nameOf={(id) => nameOf(room, id)}
       />
 
       {!connected && (
@@ -123,7 +134,9 @@ export function RoomView({ roomId }: { roomId: string }) {
 
       <AnimatePresence mode="wait">
         <motion.div
-          key={phase ?? 'LOBBY'}
+          // Cờ Tỉ Phú flips phase on every single action, so keying the
+          // transition on it would re-mount the whole board twice a turn.
+          key={isMonopoly && phase && phase !== 'GAME_OVER' ? 'MONOPOLY' : (phase ?? 'LOBBY')}
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -12 }}
@@ -141,7 +154,15 @@ export function RoomView({ roomId }: { roomId: string }) {
           )}
 
           {started && phase === 'GAME_OVER' &&
-            (isWerewolf ? (
+            (isMonopoly ? (
+              <MonopolyResults
+                room={room}
+                state={state as MonopolyState}
+                youId={youId}
+                onPlayAgain={() => act('room:to-lobby')}
+                onLeave={() => act('room:leave')}
+              />
+            ) : isWerewolf ? (
               <WerewolfResults
                 room={room}
                 state={state as WerewolfPublicState}
@@ -155,13 +176,34 @@ export function RoomView({ roomId }: { roomId: string }) {
                 state={state as MrWhiteState}
                 secret={secret}
                 youId={youId}
+                // The spy never held the location, so it reaches them only here.
+                reveal={
+                  isSpyfall && (state as SpyfallState).revealed
+                    ? { label: 'Địa điểm', value: (state as SpyfallState).revealed!.location }
+                    : null
+                }
                 onPlayAgain={() => act('room:to-lobby')}
                 onLeave={() => act('room:leave')}
               />
             ))}
 
           {started && phase && !['ROLE_REVEAL', 'GAME_OVER'].includes(phase) &&
-            (isWerewolf ? (
+            (isMonopoly ? (
+              <MonopolyPlay
+                room={room}
+                state={state as MonopolyState}
+                youId={youId}
+                onSend={act}
+              />
+            ) : isSpyfall ? (
+              <SpyfallPlay
+                room={room}
+                state={state as SpyfallState}
+                secret={secret}
+                youId={youId}
+                onSend={act}
+              />
+            ) : isWerewolf ? (
               <WerewolfPlay
                 room={room}
                 state={state as WerewolfPublicState}

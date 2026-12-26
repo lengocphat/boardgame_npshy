@@ -1,8 +1,8 @@
 # Architecture and conventions
 
-A self-hosted real-time multiplayer party game platform. Two playable games:
-Mr. White (Undercover) and Werewolf. See "Adding a third game" for what is
-genuinely shared and what is not.
+A self-hosted real-time multiplayer party game platform. Four playable games:
+Mr. White (Undercover), Werewolf, Spyfall and Cờ Tỉ Phú. See "Adding a game" for
+what is genuinely shared and what is not.
 
 ## Stack
 
@@ -71,10 +71,16 @@ The engine lives in `shared` rather than server-only deliberately: the *rules*
 are not secret, only the *data* is. Sharing it lets the client validate settings
 and render phases with the same code the server decides with.
 
-## Adding a third game
+## Adding a game
 
 Adding Werewolf forced the seams open. What is generic now is generic because
 two games use it, not because it was designed ahead of a second example.
+
+Cờ Tỉ Phú was the first game with **no secrets at all** — no roles, no words,
+nothing in `game_private_data`. That broke two loops in `games.ts` that walked
+`Object.keys(secrets)` to find the table; both now walk `state.order`, which is
+every seated player in every game. A game that deals nothing still has to get
+its `game_players` rows and its statistics written.
 
 **Generic — reuse as is:**
 
@@ -98,14 +104,33 @@ two games use it, not because it was designed ahead of a second example.
 - Which phases may be skipped is **not** a list in the server. `advance()` asks
   the reducer and treats an unchanged state as "nothing to advance".
 - `game:vote`, `game:reveal-confirm`, `game:advance`, `game:next` are shared
-  events. `game:clue` / `game:guess` are Mr. White's; `game:night-action` is
-  Werewolf's. A third game adds its own.
+  events. `game:clue` is Mr. White's and `game:night-action` is Werewolf's;
+  `game:guess` is shared by Mr. White and Spyfall, which both park the unmasked
+  infiltrator's last guess in a `goldenGuess` field and a `GOLDEN_GUESS` phase,
+  so one handler and one guard cover both. `game:move` is Cờ Tỉ Phú's, and
+  carries an `act` enum for all six turn moves rather than six near-identical
+  events — the same shape as `game:night-action`, for the same reason. It is
+  also the one place `ADVANCE` is sent by a player rather than the clock or the
+  host: ending your own turn. The handler reads whose turn it is from the
+  snapshot, never from the payload.
 
 **Still per game — a third game writes its own:**
 
 - Its screens. `room-view.tsx` branches on `room.gameId`, and `lobby.tsx`
-  branches for the settings panel. There is no screen registry; two branches did
-  not justify one.
+  branches for the settings panel. There is no screen registry; four branches
+  still did not justify one, but a fifth should force the question. Cờ Tỉ Phú
+  also keys its phase transition on a constant rather than `phase`: it flips
+  ROLL/RESOLVE twice a turn, and a phase-keyed `AnimatePresence` would re-mount
+  the whole board every time. Its pieces are a layer above the tile grid, not
+  children of it, positioned in percentages so a token can walk tile by tile:
+  the walk is driven by motion values inside an effect, because the previous
+  tile lives in a ref and React 19 forbids reading one during render. The dice
+  tumble and then settle on the face the *server* already rolled — physics would
+  have to be a seeded replay and would still disagree between devices. Spyfall
+  reuses the pieces of `game/play.tsx` and
+  `game/results.tsx` that are typed to a slice rather than to `MrWhiteState` —
+  `Voting`, `Elimination`, `PeekWord`, `Timer`, `Results` — and adds only its
+  location board. Widening one of those props is cheaper than a fourth copy.
 - The two leftover Mr. White specifics in `games.ts`, both commented as
   shortcuts: `resolveSettings()` picks a word pair, and `finalise()` writes the
   `as_civilian` / `as_undercover` counters. Move them into `GameModule` when a
@@ -161,6 +186,11 @@ room with no clients simply pauses until someone returns.
 - Hiding a secret with CSS alone is not hiding it. The role card mounts its
   face-up contents only while flipped, because `backface-visibility` leaves the
   word in the DOM for a screen reader to read aloud.
+- An `AnimatePresence` child must be a `motion` component itself, not a plain
+  element wrapping one. With an unanimated wrapper it never learns the exit
+  finished, so the child stays mounted and every close button stops working —
+  the tree still renders, which is what makes it look like a dead handler rather
+  than a stuck animation.
 
 ## Checks
 
@@ -180,8 +210,21 @@ Run all three before calling a phase done. `npm test` needs a database.
   instance; needs shared state if you ever run two.
 - Integration tests use the development database.
 
+## Sound
+
+`lib/sfx.ts` synthesises short cues with Web Audio — no asset to ship or decode.
+Cờ Tỉ Phú is the only caller. Two things it must keep doing:
+
+- The `AudioContext` is built on the first cue, never on import. Browsers refuse
+  audio before a user gesture, and by the first cue the player has tapped
+  something.
+- Mute is persisted in localStorage and read with `useSyncExternalStore`, not
+  `useState` plus an effect. The server cannot see localStorage, so the server
+  snapshot is "unmuted" and React reconciles — which is what keeps this out of
+  the setState-in-effect rule and out of a hydration mismatch.
+
 ## Deliberately not built
 
-Moderator mode, Pass & Play, leaderboard screen, individual scoring mode, and
-sound effects. `player_statistics` is written but has no UI. The module
-boundaries leave room for each; none is built. Do not half-build them.
+Moderator mode, Pass & Play, leaderboard screen and individual scoring mode.
+`player_statistics` is written but has no UI. The module boundaries leave room
+for each; none is built. Do not half-build them.

@@ -13,3 +13,5 @@ export * from './registry';
 export * from './avatars';
 export * from './games/mr-white';
 export * from './games/werewolf';
+export * from './games/spyfall';
+export * from './games/monopoly';

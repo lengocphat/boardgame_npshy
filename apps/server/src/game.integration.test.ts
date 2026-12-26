@@ -802,3 +802,146 @@ describe('room chat', () => {
     expect((await emit(host.socket, 'chat:send', { text: 'nhanh nữa' })).ok).toBe(false);
   });
 });
+
+/**
+ * Spyfall, played end to end through real sockets.
+ *
+ * It keeps no secret while it runs — the location is dealt at setup, like
+ * Mr. White's word — so the scan here is for the location, which must not
+ * surface in a broadcast until the game is over and `revealed` publishes it.
+ */
+describe('spyfall', () => {
+  interface SpyfallView {
+    phase: string;
+    alive: string[];
+    winner: string | null;
+    eliminations: { playerId: string; role: string }[];
+    goldenGuess: { playerId: string; guess: string | null; correct: boolean | null } | null;
+    revealed: { spyId: string; location: string } | null;
+    scores: Record<string, number>;
+  }
+
+  const sfState = (roomId: string) => stateOf(roomId) as unknown as Promise<SpyfallView>;
+  const sfLatest = (roomId: string) => latestState(roomId) as unknown as Promise<SpyfallView>;
+
+  /** Four players past the reveal and into the questioning phase. */
+  async function startTable4() {
+    const table = await startTable(4, undefined, 'spyfall');
+    for (const client of table.all) await expectOk(client.socket, 'game:reveal-confirm');
+    const spy = table.all.find((c) => c.secret!.role === 'SPY')!;
+    const location = table.all.find((c) => c.secret!.role === 'CIVILIAN')!.secret!.word!;
+    return { ...table, spy, location };
+  }
+
+  it('deals one spy who is told nothing, and one location to everyone else', async () => {
+    const { all } = await startTable4();
+
+    const roles = all.map((c) => c.secret!.role);
+    expect(roles.filter((r) => r === 'SPY')).toHaveLength(1);
+    expect(roles.filter((r) => r === 'CIVILIAN')).toHaveLength(3);
+
+    expect(all.find((c) => c.secret!.role === 'SPY')!.secret!.word).toBeNull();
+    const locations = new Set(
+      all.filter((c) => c.secret!.role === 'CIVILIAN').map((c) => c.secret!.word),
+    );
+    expect(locations.size, 'civilians must share one location').toBe(1);
+
+    // Nothing is owed to anyone on their private channel in this game.
+    for (const client of all) expect(client.privateState).toBeUndefined();
+  });
+
+  it('plays a full game: the spy is caught, names the location and steals it', async () => {
+    const { all, host, roomId, spy, location } = await startTable4();
+
+    expect((await sfState(roomId)).phase).toBe('DISCUSSION');
+    await expectOk(host.socket, 'game:next');
+    expect((await sfState(roomId)).phase).toBe('VOTING');
+
+    await voteOut(all, roomId, spy.playerId);
+    const accused = await sfState(roomId);
+    expect(accused.phase).toBe('ELIMINATION');
+    expect(accused.eliminations.at(-1)).toMatchObject({ playerId: spy.playerId, role: 'SPY' });
+    expect(accused.alive).not.toContain(spy.playerId);
+
+    await expectOk(host.socket, 'game:next');
+    const guessing = await sfState(roomId);
+    expect(guessing.phase).toBe('GOLDEN_GUESS');
+    expect(guessing.goldenGuess!.playerId).toBe(spy.playerId);
+
+    await expectOk(spy.socket, 'game:guess', { guess: location });
+
+    const over = await sfLatest(roomId);
+    expect(over.phase).toBe('GAME_OVER');
+    expect(over.winner).toBe('SPY');
+    expect(over.goldenGuess!.correct).toBe(true);
+    expect(over.revealed).toEqual({ spyId: spy.playerId, location });
+    expect(over.scores[spy.playerId]).toBe(4);
+    for (const client of all) {
+      if (client.playerId !== spy.playerId) expect(over.scores[client.playerId]).toBe(0);
+    }
+
+    // The location was dealt at setup and must not have ridden along on any
+    // broadcast before `revealed` published it at GAME_OVER.
+    for (const client of all) {
+      const running = client.broadcasts.filter(
+        (view) => (view.session?.publicState as SpyfallView | undefined)?.phase !== 'GAME_OVER',
+      );
+      expect(running.length).toBeGreaterThan(0);
+      for (const view of running) {
+        expect(JSON.stringify(view), `"${location}" leaked`).not.toContain(location);
+      }
+    }
+  });
+
+  it('plays a full game: the caught spy guesses wrong and the table wins', async () => {
+    const { all, host, roomId, spy } = await startTable4();
+
+    await expectOk(host.socket, 'game:next');
+    await voteOut(all, roomId, spy.playerId);
+    await expectOk(host.socket, 'game:next');
+    await expectOk(spy.socket, 'game:guess', { guess: 'Mặt Trăng' });
+
+    const over = await sfLatest(roomId);
+    expect(over.winner).toBe('CIVILIAN');
+    expect(over.goldenGuess!.correct).toBe(false);
+    expect(over.scores[spy.playerId]).toBe(0);
+    for (const client of all) {
+      if (client.playerId !== spy.playerId) expect(over.scores[client.playerId]).toBe(1);
+    }
+  });
+
+  it('plays a full game: the table accuses a civilian and the spy walks', async () => {
+    const { all, host, roomId, spy } = await startTable4();
+
+    const innocent = all.find((c) => c.playerId !== spy.playerId)!;
+    await expectOk(host.socket, 'game:next');
+    await voteOut(all, roomId, innocent.playerId);
+
+    const accused = await sfState(roomId);
+    expect(accused.eliminations.at(-1)).toMatchObject({
+      playerId: innocent.playerId,
+      role: 'CIVILIAN',
+    });
+
+    // No guess is owed: the spy was never unmasked.
+    await expectOk(host.socket, 'game:next');
+    const over = await sfLatest(roomId);
+    expect(over.phase).toBe('GAME_OVER');
+    expect(over.winner).toBe('SPY');
+    expect(over.goldenGuess).toBeNull();
+    expect(over.scores[spy.playerId]).toBe(2);
+  });
+
+  it('refuses a guess from anyone but the unmasked spy', async () => {
+    const { all, host, roomId, spy, location } = await startTable4();
+
+    await expectOk(host.socket, 'game:next');
+    await voteOut(all, roomId, spy.playerId);
+    await expectOk(host.socket, 'game:next');
+
+    const impostor = all.find((c) => c.playerId !== spy.playerId)!;
+    const refused = await emit(impostor.socket, 'game:guess', { guess: location });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error).toMatch(/vừa bị loại/i);
+  });
+});

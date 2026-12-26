@@ -1,0 +1,41 @@
+/**
+ * The deck of locations. Public by design — in Spyfall everyone can see the
+ * whole list, including the spy; only *which* one is in play is secret. That is
+ * why this ships to the browser and `word_pairs` never does.
+ */
+export const SPYFALL_LOCATIONS = [
+  'Sân bay',
+  'Ngân hàng',
+  'Bệnh viện',
+  'Trường học',
+  'Nhà hàng',
+  'Quán cà phê',
+  'Rạp chiếu phim',
+  'Siêu thị',
+  'Bãi biển',
+  'Tàu ngầm',
+  'Trạm vũ trụ',
+  'Sòng bạc',
+  'Nhà ga',
+  'Khách sạn',
+  'Bảo tàng',
+  'Sở thú',
+  'Công viên nước',
+  'Tàu hải tặc',
+  'Nhà tù',
+  'Đồn cảnh sát',
+  'Doanh trại quân đội',
+  'Sân vận động',
+  'Phòng gym',
+  'Tiệm cắt tóc',
+  'Chợ đêm',
+  'Ngôi chùa',
+  'Thư viện',
+  'Du thuyền',
+  'Máy bay',
+  'Cây xăng',
+  'Nông trại',
+  'Đám cưới',
+  'Phim trường',
+  'Bệnh viện tâm thần',
+] as const;

@@ -10,6 +10,7 @@ import {
   guessSchema,
   joinRoomSchema,
   kickSchema,
+  monopolyMoveSchema,
   nightActionSchema,
   playerChannel,
   readySchema,
@@ -21,6 +22,7 @@ import {
   type Ack,
   type ChatMessage,
   type ClientToServerEvents,
+  type MonopolyState,
   type MrWhiteState,
   type NightActionPayload,
   type ServerToClientEvents,
@@ -408,8 +410,10 @@ function registerGameHandlers(io: Server, socket: GameSocket): void {
     const roomId = await currentRoom(socket);
     await applyAction(player.playerId, roomId, (session) => {
       if (session.state.phase !== 'GOLDEN_GUESS') throw new AppError('Chưa tới lượt đoán.', 409);
+      // Shared with Spyfall: both games park the unmasked infiltrator's last
+      // guess in `goldenGuess`, so one guard covers them.
       if ((session.state as MrWhiteState).goldenGuess?.playerId !== player.playerId) {
-        throw new AppError('Chỉ Mr. White vừa bị loại mới được đoán.', 403);
+        throw new AppError('Chỉ người vừa bị loại mới được đoán.', 403);
       }
       return { type: 'GOLDEN_GUESS', playerId: player.playerId, guess: word };
     });
@@ -453,6 +457,45 @@ function registerGameHandlers(io: Server, socket: GameSocket): void {
     await publish(io, roomId);
   });
   socket.on('game:night-action', (payload, ack) => void night(payload, ack, socket));
+
+  /**
+   * Every Cờ Tỉ Phú move, on one event.
+   *
+   * The turn guard lives here rather than only in the reducer so an out-of-turn
+   * tap gets a message instead of being silently dropped — and it reads whose
+   * turn it is from the snapshot, never from the payload.
+   */
+  const move = handler(monopolyMoveSchema, 'game:move', async ({ act, tile }) => {
+    const roomId = await currentRoom(socket);
+    await applyAction(player.playerId, roomId, (session) => {
+      const state = session.state as unknown as MonopolyState;
+      if (state.order[state.turnIndex] !== player.playerId) {
+        throw new AppError('Chưa tới lượt bạn.', 403);
+      }
+      if ((act === 'BUILD' || act === 'SELL') && tile === null) {
+        throw new AppError('Chưa chọn ô để xây.');
+      }
+
+      switch (act) {
+        case 'ROLL':
+          return { type: 'ROLL', playerId: player.playerId };
+        case 'PAY_BAIL':
+          return { type: 'PAY_BAIL', playerId: player.playerId };
+        case 'BUY':
+          return { type: 'BUY', playerId: player.playerId };
+        case 'BUILD':
+          return { type: 'BUILD', playerId: player.playerId, tile };
+        case 'SELL':
+          return { type: 'BUILD', playerId: player.playerId, tile, sell: true };
+        case 'END_TURN':
+          // ADVANCE belongs to the clock and the host everywhere else; here it
+          // is the one player whose turn it is closing their own.
+          return { type: 'ADVANCE' };
+      }
+    });
+    await publish(io, roomId);
+  });
+  socket.on('game:move', (payload, ack) => void move(payload, ack, socket));
 
   // Host may also end discussion early; otherwise this is a timer report.
   const advance = handler(NO_PAYLOAD, 'game:advance', async () => {

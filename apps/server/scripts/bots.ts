@@ -15,6 +15,7 @@ import { io, type Socket } from 'socket.io-client';
 import type {
   AckResult,
   BaseState,
+  MonopolyState,
   MrWhiteState,
   RoomView,
   SecretView,
@@ -178,6 +179,35 @@ async function night(bot: Bot, state: WerewolfPublicState): Promise<void> {
   }
 }
 
+/**
+ * Cờ Tỉ Phú: roll, buy whatever it lands on, end the turn.
+ *
+ * Keyed on the log length rather than the phase, because buying and ending a
+ * turn both happen in RESOLVE — a phase-keyed guard would act once and stall the
+ * table. It never builds: a bot hoarding hotels ends the game before a human has
+ * seen the board.
+ */
+async function turn(bot: Bot, state: MonopolyState): Promise<void> {
+  if (state.order[state.turnIndex] !== bot.playerId) return;
+  if (!state.alive.includes(bot.playerId)) return;
+
+  const key = `${state.phase}:${state.log.length}`;
+  if (bot.actedIn === key) return;
+  bot.actedIn = key;
+
+  const affordable = state.offer ? state.cash[bot.playerId] >= state.offer.price : false;
+  const act = state.phase === 'ROLL' ? 'ROLL' : affordable ? 'BUY' : 'END_TURN';
+
+  // A beat of delay so a human can follow what is happening.
+  await new Promise((r) => setTimeout(r, 900 + Math.random() * 600));
+  const result = await emit(bot.socket, 'game:move', { act, tile: null });
+  console.log(
+    result.ok
+      ? `  🎲 [${bot.name}] ${act} · $${state.cash[bot.playerId]}`
+      : `  ⚠️  [${bot.name}] ${act} bị từ chối: ${result.error}`,
+  );
+}
+
 /** Responds to whatever phase the room is now in. */
 async function react(bot: Bot, view: RoomView): Promise<void> {
   const state = view.session?.publicState as BaseState | undefined;
@@ -197,6 +227,11 @@ async function react(bot: Bot, view: RoomView): Promise<void> {
 
   if (view.gameId === 'werewolf') {
     await night(bot, state as WerewolfPublicState);
+  }
+
+  if (view.gameId === 'monopoly') {
+    await turn(bot, state as MonopolyState);
+    return;
   }
 
   // One line per round, while people are talking, where a human is watching.

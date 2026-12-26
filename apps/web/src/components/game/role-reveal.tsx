@@ -10,6 +10,7 @@ const ROLE_COPY: Record<string, { title: string; hint: string }> = {
   CIVILIAN: { title: 'Dân thường', hint: 'Tìm ra kẻ giả mạo.' },
   UNDERCOVER: { title: 'Undercover', hint: 'Từ của bạn hơi khác. Đừng để lộ.' },
   MR_WHITE: { title: 'Mr. White', hint: 'Bạn không có từ nào. Hãy nghe và ứng biến.' },
+  SPY: { title: 'Điệp viên', hint: 'Bạn không biết địa điểm. Hỏi khéo, đừng để lộ.' },
   VILLAGER: { title: 'Dân làng', hint: 'Không có phép gì. Chỉ có lý lẽ và một lá phiếu.' },
   WEREWOLF: { title: 'Sói', hint: 'Mỗi đêm cùng bầy chọn một người. Ban ngày giả làm dân.' },
   SEER: { title: 'Tiên tri', hint: 'Mỗi đêm soi một người để biết họ có phải Sói không.' },

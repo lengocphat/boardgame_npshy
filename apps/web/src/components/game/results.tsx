@@ -4,11 +4,12 @@ import { motion } from 'motion/react';
 import { Crown, LogOut, RotateCcw } from 'lucide-react';
 import type { MrWhiteState, RoomView, SecretView } from '@party/shared';
 
-const WINNER_COPY = {
+const WINNER_COPY: Record<string, { title: string; emoji: string; glow: string }> = {
   CIVILIAN: { title: 'Dân thường thắng!', emoji: '🎉', glow: 'from-emerald-400 to-cyan-500' },
   INFILTRATOR: { title: 'Kẻ giả mạo thắng!', emoji: '🕵️', glow: 'from-amber-400 to-orange-600' },
   MR_WHITE: { title: 'Mr. White thắng!', emoji: '🎯', glow: 'from-fuchsia-400 to-purple-600' },
-} as const;
+  SPY: { title: 'Điệp viên thắng!', emoji: '🗺️', glow: 'from-amber-400 to-rose-600' },
+};
 
 /**
  * End-of-game summary.
@@ -22,13 +23,20 @@ export function Results({
   state,
   secret,
   youId,
+  reveal,
   onPlayAgain,
   onLeave,
 }: {
   room: RoomView;
-  state: MrWhiteState;
+  /** The slice both games' results share; Spyfall has no clues to show. */
+  state: Pick<MrWhiteState, 'scores' | 'alive'> & {
+    winner: string | null;
+    eliminations: { round: number; playerId: string; role: string }[];
+  };
   secret: SecretView | null;
   youId: string;
+  /** One extra line the game wants on the podium — Spyfall's location. */
+  reveal?: { label: string; value: string } | null;
   onPlayAgain: () => void;
   onLeave: () => void;
 }) {
@@ -60,6 +68,13 @@ export function Results({
           <p className="text-sm text-white/55">Vai của bạn</p>
           <p className="text-xl font-bold">{ROLE_LABEL[secret.role]}</p>
           {secret.word && <p className="text-gradient text-2xl font-black">{secret.word}</p>}
+        </section>
+      )}
+
+      {reveal && (
+        <section className="glass rounded-3xl p-5 text-center">
+          <p className="text-sm text-white/55">{reveal.label}</p>
+          <p className="text-gradient text-2xl font-black">{reveal.value}</p>
         </section>
       )}
 
@@ -133,4 +148,5 @@ const ROLE_LABEL: Record<string, string> = {
   CIVILIAN: 'Dân thường',
   UNDERCOVER: 'Undercover',
   MR_WHITE: 'Mr. White',
+  SPY: 'Điệp viên',
 };

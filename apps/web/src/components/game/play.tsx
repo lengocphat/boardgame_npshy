@@ -6,7 +6,8 @@ import { Eye, EyeOff, Hourglass, Send, Skull, Vote } from 'lucide-react';
 import type { MrWhiteState, RoomView, SecretView } from '@party/shared';
 import { useCountdown } from '@/hooks/use-room';
 
-type Send = (event: 'game:clue' | 'game:vote' | 'game:guess' | 'game:advance' | 'game:next', payload?: unknown) => void;
+/** Every in-game intent any game may send. Shared with the other games' screens. */
+export type Send = (event: 'game:clue' | 'game:vote' | 'game:guess' | 'game:move' | 'game:advance' | 'game:next', payload?: unknown) => void;
 
 interface PlayProps {
   room: RoomView;
@@ -22,7 +23,16 @@ interface PlayProps {
  * role card is: `backface-visibility` or `hidden` would leave the word in the
  * DOM for a screen reader, and a phone held at a table is glanced at.
  */
-function PeekWord({ secret }: { secret: SecretView | null }) {
+export function PeekWord({
+  secret,
+  noun = 'từ',
+  blank = 'Bạn không có từ nào',
+}: {
+  secret: SecretView | null;
+  /** What the hidden value is called in this game — a word, a location. */
+  noun?: string;
+  blank?: string;
+}) {
   const [open, setOpen] = useState(false);
   if (!secret) return null;
 
@@ -35,7 +45,7 @@ function PeekWord({ secret }: { secret: SecretView | null }) {
         className="flex items-center gap-1.5 rounded-xl bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/60 transition hover:bg-white/10 hover:text-white/85"
       >
         {open ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
-        {open ? 'Ẩn từ của tôi' : 'Xem lại từ của tôi'}
+        {open ? `Ẩn ${noun} của tôi` : `Xem lại ${noun} của tôi`}
       </button>
 
       <AnimatePresence>
@@ -46,7 +56,7 @@ function PeekWord({ secret }: { secret: SecretView | null }) {
             exit={{ opacity: 0, height: 0 }}
             className="from-neon-purple to-neon-pink overflow-hidden rounded-xl bg-linear-to-r px-5 py-2 text-lg font-black"
           >
-            {secret.word ?? 'Bạn không có từ nào'}
+            {secret.word ?? blank}
           </motion.p>
         )}
       </AnimatePresence>
@@ -163,7 +173,10 @@ export function Play({ room, state, youId, onSend, secret }: PlayProps & { secre
         <Discussion room={room} state={state} isHost={isHost} onSend={onSend} />
       )}
       {state.phase === 'VOTING' && (
-        <Voting room={room} state={state} youId={youId} alive={alive} onSend={onSend} />
+        <>
+          <Voting room={room} state={state} youId={youId} alive={alive} onSend={onSend} />
+          <Clues room={room} state={state} />
+        </>
       )}
       {state.phase === 'ELIMINATION' && (
         <Elimination room={room} state={state} isHost={isHost} onSend={onSend} />
@@ -280,7 +293,11 @@ function Discussion({
   );
 }
 
-function Voting({
+/**
+ * The ballot. Typed to the slice every game's ballot shares rather than to
+ * Mr. White's state, so Spyfall renders the same screen.
+ */
+export function Voting({
   room,
   state,
   youId,
@@ -288,7 +305,7 @@ function Voting({
   onSend,
 }: {
   room: RoomView;
-  state: MrWhiteState;
+  state: Pick<MrWhiteState, 'round' | 'alive' | 'ballot' | 'voteProgress'>;
   youId: string;
   alive: boolean;
   onSend: Send;
@@ -357,20 +374,21 @@ function Voting({
           </li>
         ))}
       </ul>
-
-      <Clues room={room} state={state} />
     </>
   );
 }
 
-function Elimination({
+/** Who the ballot took out, and what they were. Shared with Spyfall. */
+export function Elimination({
   room,
   state,
   isHost,
   onSend,
 }: {
   room: RoomView;
-  state: MrWhiteState;
+  state: Pick<MrWhiteState, 'voteHistory'> & {
+    eliminations: { round: number; playerId: string; role: string }[];
+  };
   isHost: boolean;
   onSend: Send;
 }) {
@@ -433,6 +451,7 @@ const ROLE_LABEL: Record<string, string> = {
   CIVILIAN: 'Dân thường',
   UNDERCOVER: 'Undercover',
   MR_WHITE: 'Mr. White',
+  SPY: 'Điệp viên',
 };
 
 function GoldenGuess({ room, state, youId, onSend }: PlayProps) {
